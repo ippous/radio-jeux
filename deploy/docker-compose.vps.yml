@@ -18,7 +18,7 @@ services:
     environment:
       OLLAMA_HOST: http://ollama:11434
       PUBLIC_URL: https://radios.jaume-eric.com
-      APP_PASSWORD: ${APP_PASSWORD}
+      APP_PASSWORD: ${APP_PASSWORD:?APP_PASSWORD manquant}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       NTFY_URL: ${NTFY_URL:-}
       STT_WORKERS: ${STT_WORKERS:-1}
