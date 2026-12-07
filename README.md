@@ -7,8 +7,23 @@
   - appels / SMS / inscriptions ouverts → alerte urgente avec le numéro ou le mot-clé
   - jeu musical → les sujets à trouver ou à guetter (titre, artiste, mot, son) + les titres diffusés (métadonnées du flux)
   - les jeux et leurs règles sont mémorisés par radio (`data/jeux/`) et s'enrichissent au fil des jours
+  - tout est journalisé par radio et par jour (`data/transcription/`, `data/titres/`, `data/evenements/`)
 - **Mode direct** (automatique quand un jeu d'audience démarre, ou bouton) : transcription en temps réel à l'écran, découpée en tranches de 3 s, envoyée en continu à Claude qui affiche **la réponse dès que la question est entendue**.
   Ex. : « Dans les trois petits cochons, quel est le nom des cochons ? » → `RÉPONSE: Nif-Nif, Naf-Naf, Nouf-Nouf`
+
+## L'interface web
+
+- **Direct** : un onglet par radio, transcription en temps réel (sans son), jeu détecté et ses règles, alertes, et en mode direct les réponses de l'IA au fil de l'eau. Bouton pour passer en mode direct à la main.
+- **Radios** : recherche dans l'annuaire des radios françaises (radio-browser.info) ou URL collée. Chaque flux est **testé (quelques secondes décodées) avant d'être ajouté** ; on peut retirer une radio sans perdre son historique. La liste est enregistrée dans `data/stations.json`.
+- **Historique** : pour une radio et un jour, tout ce qui a été dit, les titres diffusés, les jeux détectés, les alertes envoyées, les bascules de mode et les réponses de l'IA. Filtre « détections seulement », recherche par mot, export `.txt` pour l'audit.
+
+## Être prévenu à temps pour jouer
+
+- **Téléphone (ntfy ou Telegram)**, même page fermée :
+  - jeu annoncé → alerte « Jeu bientôt » ; si une heure est donnée (« à 8h20 », « dans 10 minutes »), **rappel automatique 2 min avant puis à l'heure** ;
+  - appels ou SMS ouverts → alerte **urgente** (priorité max ntfy : sonne même en « ne pas déranger » sur Android) avec des **boutons « Appeler le 3216 » et « SMS JEU au 71414 »** qui ouvrent directement le téléphone ou les SMS pré-remplis, et « Ouvrir le direct » (si `PUBLIC_URL` est rempli) ;
+  - Telegram : le numéro est dans le message (cliquable) et un bouton ouvre la page.
+- **Page ouverte** (PC ou téléphone) : clique une fois sur « 🔔 Activer les alertes » ; ensuite chaque alerte fait un bip, vibre, affiche une notification du navigateur et un bandeau rouge avec les mêmes boutons.
 
 ## Architecture
 

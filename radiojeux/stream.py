@@ -41,6 +41,47 @@ def resolve_station_url(name: str) -> str | None:
     return None
 
 
+def search_stations(query: str, limit: int = 30) -> list[dict]:
+    """Recherche des radios françaises sur radio-browser.info (pour le sélecteur)."""
+    params = {"countrycode": "FR", "order": "votes", "reverse": "true", "limit": limit,
+              "hidebroken": "true"}
+    if query.strip():
+        params["name"] = query.strip()
+    r = requests.get(f"{RADIO_BROWSER}/json/stations/search", params=params,
+                     headers={"User-Agent": UA}, timeout=10)
+    r.raise_for_status()
+    out, seen = [], set()
+    for c in r.json():
+        url = c.get("url_resolved") or c.get("url")
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        out.append({"name": c.get("name", "").strip(), "url": url, "codec": c.get("codec", ""),
+                    "bitrate": c.get("bitrate", 0), "favicon": c.get("favicon", ""),
+                    "tags": c.get("tags", ""), "votes": c.get("votes", 0),
+                    "ok": bool(c.get("lastcheckok", 1))})
+    return out
+
+
+def probe_stream(url: str, seconds: float = 6) -> dict:
+    """Vérifie qu'un flux est lisible : on télécharge quelques secondes et on les décode avec ffmpeg."""
+    try:
+        proc = subprocess.run(
+            [ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-t", str(seconds), "-i", url,
+             "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "pipe:1"],
+            capture_output=True, timeout=seconds + 20,
+        )
+        decoded = len(proc.stdout) / 2 / SAMPLE_RATE
+        if decoded >= seconds * 0.5:
+            return {"ok": True, "seconds": round(decoded, 1)}
+        return {"ok": False, "error": (proc.stderr.decode(errors="replace").strip()[:200]
+                                       or "aucun son décodé")}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "délai dépassé"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": str(e)[:200]}
+
+
 def ffmpeg_path() -> str:
     p = shutil.which("ffmpeg")
     if not p:

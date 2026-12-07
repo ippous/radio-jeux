@@ -21,13 +21,18 @@ SCHEMA = {
         "regles": {"type": "string"},
         "comment_participer": {"type": "string"},
         "quand": {"type": "string"},
+        "heure_prevue": {"type": "string"},
+        "dans_minutes": {"type": "integer"},
+        "telephone": {"type": "string"},
+        "sms_numero": {"type": "string"},
+        "sms_mot_cle": {"type": "string"},
         "gain": {"type": "string"},
         "sujets_recherches": {"type": "array", "items": {"type": "string"}},
         "indices": {"type": "array", "items": {"type": "string"}},
         "resume": {"type": "string"},
     },
     "required": ["jeu_detecte", "nom_du_jeu", "type", "etat", "regles", "comment_participer",
-                 "quand", "gain", "sujets_recherches", "indices", "resume"],
+                 "quand", "heure_prevue", "dans_minutes", "telephone", "sms_numero", "sms_mot_cle", "gain", "sujets_recherches", "indices", "resume"],
 }
 
 SYSTEM = """Tu analyses la transcription automatique (avec erreurs) d'une radio musicale française.
@@ -48,6 +53,10 @@ Règles strictes :
 - N'invente rien. Si aucun jeu n'est mentionné, jeu_detecte=false, type="aucun", etat="aucun" et chaînes vides.
 - Les publicités pour d'autres jeux (loterie, paris sportifs) ne sont pas des jeux de la radio.
 - "comment_participer" : numéro de téléphone, mot-clé SMS, appli, site, exactement comme entendu.
+- "heure_prevue" : heure annoncée au format HH:MM (ex. "08:20"), sinon "".
+- "dans_minutes" : si l'animateur dit « dans N minutes », N ; sinon -1.
+- "telephone" : numéro à appeler, chiffres seulement (ex. "3216"), sinon "".
+- "sms_numero" / "sms_mot_cle" : numéro et mot-clé SMS (ex. "71414" / "JEU"), sinon "".
 - "sujets_recherches" : pour un jeu musical, ce qu'il faut trouver ou guetter (titre, artiste, mot, son).
 - "indices" : indices déjà donnés à l'antenne.
 - "resume" : une phrase claire pour une notification.

@@ -100,7 +100,7 @@ class LiveAnswerer:
         if final.stop_reason == "refusal":
             log.info("Réponse refusée par l'IA pour %s", self.station)
         if started:
-            await self.sink({"type": "answer_end", "station": self.station, "id": aid})
+            await self.sink({"type": "answer_end", "station": self.station, "id": aid, "text": buf})
             for line in buf.splitlines():
                 if line.startswith("QUESTION:"):
                     self.answered.append(line[9:].strip())

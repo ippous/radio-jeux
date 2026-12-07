@@ -9,117 +9,236 @@
           --accent:#4f8cff; --live:#ff4d5e; --ok:#35c46a; --warn:#f2b233; }
   * { box-sizing:border-box; }
   body { margin:0; font:15px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--txt); }
-  header { display:flex; gap:8px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; flex-wrap:wrap; }
-  header h1 { font-size:16px; margin:0 12px 0 0; }
-  .tab { background:var(--panel); border:1px solid var(--line); color:var(--txt); border-radius:999px; padding:5px 12px; cursor:pointer; }
-  .tab.on { border-color:var(--accent); }
+  header { display:flex; gap:8px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:3; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0 8px 0 0; }
+  nav button, .tab { background:var(--panel); border:1px solid var(--line); color:var(--txt); border-radius:999px; padding:5px 12px; cursor:pointer; font:inherit; }
+  nav button.on, .tab.on { border-color:var(--accent); background:#1b2540; }
   .tab .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--mute); margin-right:6px; }
   .tab.live .dot { background:var(--live); animation:pulse 1s infinite; }
   @keyframes pulse { 50% { opacity:.3; } }
-  main { display:grid; grid-template-columns: 1fr 340px; gap:14px; padding:14px; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  #tabs { display:flex; gap:6px; flex-wrap:wrap; }
+  #conn { margin-left:auto; font-size:12px; color:var(--mute); }
+  .view { padding:14px; }
+  .grid { display:grid; grid-template-columns: 1fr 340px; gap:14px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:14px; }
   h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mute); margin:0 0 8px; }
   .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
-  .bar .song { color:var(--mute); }
-  button.mode { border:0; border-radius:6px; padding:7px 12px; font-weight:600; cursor:pointer; background:var(--accent); color:#fff; }
-  button.mode.stop { background:var(--live); }
+  .muted { color:var(--mute); }
+  button.btn { border:0; border-radius:6px; padding:7px 12px; font-weight:600; cursor:pointer; background:var(--accent); color:#fff; font:inherit; }
+  button.btn.red { background:var(--live); } button.btn.grey { background:#333845; }
+  button.btn:disabled { opacity:.5; cursor:wait; }
+  input[type=text], input[type=search], select { background:#0f1218; border:1px solid var(--line); color:var(--txt); border-radius:6px; padding:7px 10px; font:inherit; }
   #answers .ans { border-left:3px solid var(--ok); padding:8px 10px; margin:0 0 8px; background:#12251a; border-radius:4px; white-space:pre-wrap; font-size:17px; }
   #answers .ans b { color:#9ff0bb; }
   #answers .err { border-left-color:var(--live); background:#2a1416; font-size:14px; }
   #transcript { height:52vh; overflow:auto; font-size:16px; }
   body.direct #transcript { font-size:19px; }
   .line { padding:3px 0; border-bottom:1px solid #1e222a; }
-  .line time, .alert time { color:var(--mute); font-size:12px; margin-right:6px; }
+  time { color:var(--mute); font-size:12px; margin-right:6px; font-variant-numeric:tabular-nums; }
   .song-line { color:var(--accent); font-size:13px; }
   .game { border-left:3px solid var(--warn); padding:6px 10px; margin-bottom:8px; }
-  .game .k { color:var(--mute); }
+  .k { color:var(--mute); }
   .alert { border-left:3px solid var(--warn); padding:6px 10px; margin-bottom:8px; white-space:pre-wrap; }
   .alert.urgent { border-left-color:var(--live); }
+  .acts { display:flex; gap:8px; flex-wrap:wrap; margin-top:6px; }
+  .acts a { background:var(--ok); color:#06210f; font-weight:700; text-decoration:none; border-radius:6px; padding:8px 12px; }
   .empty { color:var(--mute); font-style:italic; }
-  #conn { margin-left:auto; font-size:12px; color:var(--mute); }
+  #banner { display:none; position:sticky; top:52px; z-index:2; margin:10px 14px 0; padding:12px 14px; border-radius:10px; background:#3a0f15; border:2px solid var(--live); animation:flash 1s 6; }
+  #banner.on { display:block; }
+  #banner strong { font-size:18px; }
+  @keyframes flash { 50% { background:#6b1520; } }
+  table { width:100%; border-collapse:collapse; }
+  td, th { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .h-item { padding:4px 0; border-bottom:1px solid #1e222a; white-space:pre-wrap; }
+  .h-item.det { background:#2a2410; border-left:3px solid var(--warn); padding-left:8px; }
+  .h-item.al { background:#2a1416; border-left:3px solid var(--live); padding-left:8px; }
+  .h-item.ia { background:#12251a; border-left:3px solid var(--ok); padding-left:8px; }
+  .h-item.song { color:var(--accent); }
+  #hlist { max-height:70vh; overflow:auto; }
 </style>
 </head>
 <body>
-<header><h1>📻 Radio jeux</h1><div id="tabs"></div><span id="conn">connexion…</span></header>
-<main>
-  <div>
-    <section>
-      <div class="bar">
-        <strong id="sname"></strong>
-        <button class="mode" id="modeBtn"></button>
-        <span class="song" id="song"></span>
-        <span class="song" id="sstatus"></span>
-      </div>
-      <div id="answersBox" hidden>
-        <h2>Réponses proposées</h2>
-        <div id="answers"></div>
-      </div>
-      <h2>Transcription <span id="modeLbl"></span></h2>
-      <div id="transcript"></div>
-    </section>
+<header>
+  <h1>📻 Radio jeux</h1>
+  <nav><button data-v="live" class="on">Direct</button> <button data-v="radios">Radios</button> <button data-v="hist">Historique</button></nav>
+  <button class="btn grey" id="arm">🔔 Activer les alertes</button>
+  <span id="conn">connexion…</span>
+</header>
+
+<div id="banner"></div>
+
+<!-- DIRECT ---------------------------------------------------------------->
+<div class="view" id="v-live">
+  <div id="tabs" class="bar"></div>
+  <div class="grid">
+    <div>
+      <section>
+        <div class="bar">
+          <strong id="sname"></strong>
+          <button class="btn" id="modeBtn"></button>
+          <span class="muted" id="song"></span>
+          <span class="muted" id="sstatus"></span>
+        </div>
+        <div id="answersBox" hidden><h2>Réponses proposées</h2><div id="answers"></div></div>
+        <h2>Transcription <span id="modeLbl"></span></h2>
+        <div id="transcript"></div>
+      </section>
+    </div>
+    <div>
+      <section><h2>Jeu détecté</h2><div id="game" class="empty">Aucun pour l'instant</div></section>
+      <section><h2>Alertes</h2><div id="alerts" class="empty">Aucune</div></section>
+      <section><h2>Jeux connus sur cette radio</h2><div id="games" class="empty">Aucun</div></section>
+    </div>
   </div>
-  <div>
-    <section style="margin-bottom:14px"><h2>Jeu détecté</h2><div id="game" class="empty">Aucun pour l'instant</div></section>
-    <section style="margin-bottom:14px"><h2>Alertes</h2><div id="alerts" class="empty">Aucune</div></section>
-    <section><h2>Jeux connus sur cette radio</h2><div id="games" class="empty">Aucun</div></section>
-  </div>
-</main>
+</div>
+
+<!-- RADIOS ---------------------------------------------------------------->
+<div class="view" id="v-radios" hidden>
+  <section>
+    <h2>Radios écoutées</h2>
+    <table id="mine"></table>
+  </section>
+  <section>
+    <h2>Ajouter une radio</h2>
+    <div class="bar">
+      <input type="search" id="q" placeholder="NRJ, Fun Radio, Skyrock…" style="flex:1;min-width:200px">
+      <button class="btn" id="qbtn">Chercher</button>
+    </div>
+    <p class="muted">Seules les radios dont le flux est réellement lisible sont ajoutées : chaque radio est testée avant l'ajout. Tu peux aussi coller une URL de flux :</p>
+    <div class="bar">
+      <input type="text" id="mname" placeholder="Nom" style="width:160px">
+      <input type="text" id="murl" placeholder="https://…mp3 ou .m3u8" style="flex:1;min-width:200px">
+      <button class="btn" id="madd">Tester et ajouter</button>
+    </div>
+    <table id="results"></table>
+  </section>
+</div>
+
+<!-- HISTORIQUE ------------------------------------------------------------>
+<div class="view" id="v-hist" hidden>
+  <section>
+    <div class="bar">
+      <select id="hst"></select>
+      <select id="hdate"></select>
+      <label><input type="checkbox" id="hdet"> Détections seulement</label>
+      <input type="search" id="hq" placeholder="Rechercher un mot…">
+      <a id="hexp" class="btn" style="text-decoration:none;padding:7px 12px;border-radius:6px;background:#333845;color:#fff">Exporter (.txt)</a>
+      <span class="muted" id="hcount"></span>
+    </div>
+    <div id="hlist" class="empty">Choisis une radio et une date.</div>
+  </section>
+</div>
+
 <script>
 const S = {};          // stations par id
-let current = null;
+let current = location.hash.slice(1) || null;
 let alerts = [];
-const answers = {};    // id réponse -> élément
-
+const answers = {};
 const $ = id => document.getElementById(id);
 const hm = t => new Date(t * 1000).toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit', second:'2-digit'});
-const esc = s => (s || '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const api = async (path, opts = {}) => {
+  const r = await fetch(path, {headers: {'Content-Type': 'application/json'}, ...opts});
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || r.statusText);
+  return body;
+};
 
+// ---------- navigation ----------
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.v));
+function show(v) {
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  ['live', 'radios', 'hist'].forEach(x => $('v-' + x).hidden = x !== v);
+  if (v === 'radios') renderMine();
+  if (v === 'hist') loadHistIndex();
+}
+
+// ---------- alertes : notification, son, vibration ----------
+let audio = null;
+$('arm').onclick = async () => {
+  audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+  await audio.resume();
+  if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
+  $('arm').textContent = '🔔 Alertes actives'; $('arm').className = 'btn';
+  beep(1);
+};
+function beep(times = 3) {
+  if (!audio) return;
+  for (let i = 0; i < times; i++) {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = i % 2 ? 660 : 880; o.connect(g); g.connect(audio.destination);
+    const t = audio.currentTime + i * 0.35; g.gain.setValueAtTime(0.3, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+    o.start(t); o.stop(t + 0.3);
+  }
+}
+function actionsHtml(acts) {
+  return acts && acts.length ? `<div class="acts">${acts.map(a => `<a href="${esc(a.url)}">${esc(a.label)}</a>`).join('')}</div>` : '';
+}
+function raise(ev) {
+  beep(ev.urgent ? 6 : 2);
+  if (navigator.vibrate) navigator.vibrate(ev.urgent ? [300, 100, 300, 100, 600] : 200);
+  if ('Notification' in window && Notification.permission === 'granted') {
+    const n = new Notification(ev.title, {body: ev.body, requireInteraction: ev.urgent, tag: ev.title});
+    n.onclick = () => { window.focus(); current = ev.station; show('live'); renderAll(); };
+  }
+  const b = $('banner');
+  b.innerHTML = `<strong>${esc(ev.title)}</strong><div style="white-space:pre-wrap">${esc(ev.body)}</div>${actionsHtml(ev.actions)}
+    <div class="acts"><button class="btn grey" onclick="this.closest('#banner').classList.remove('on')">Fermer</button></div>`;
+  b.classList.add('on');
+  document.title = '🚨 ' + ev.title;
+  setTimeout(() => document.title = 'Radio jeux', 30000);
+}
+
+// ---------- état et temps réel ----------
 async function boot() {
-  const r = await fetch('api/state'); const st = await r.json();
+  const st = await api('api/state');
+  Object.keys(S).forEach(k => delete S[k]);
   st.stations.forEach(s => S[s.id] = s);
   alerts = st.alerts || [];
-  current = current || (st.stations[0] && st.stations[0].id);
+  if (!S[current]) current = st.stations[0] && st.stations[0].id;
   renderAll();
   connect(st.ws_token);
 }
-
+let ws = null;
 function connect(token) {
-  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host +
-                           location.pathname.replace(/\/$/, '') + '/ws?k=' + encodeURIComponent(token));
+  if (ws) { ws.onclose = null; ws.close(); }
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host +
+                     location.pathname.replace(/\/$/, '') + '/ws?k=' + encodeURIComponent(token));
   ws.onopen = () => $('conn').textContent = '● en ligne';
   ws.onclose = () => { $('conn').textContent = 'déconnecté, reconnexion…'; setTimeout(boot, 3000); };
   ws.onmessage = e => handle(JSON.parse(e.data));
 }
 
 function handle(ev) {
-  const s = S[ev.station] || Object.values(S).find(x => x.name === ev.station);
+  const s = S[ev.station];
   switch (ev.type) {
+    case 'stations': boot(); break;
     case 'transcript': if (!s) return; s.lines.push({t: ev.t, text: ev.text}); if (s.lines.length > 300) s.lines.shift();
       if (s.id === current) addLine(ev.t, ev.text); break;
     case 'song': if (!s) return; s.song = ev.title; if (s.id === current) { $('song').textContent = '♪ ' + ev.title; addSong(ev.t, ev.title); } break;
     case 'status': if (s) { s.status = ev.status; if (s.id === current) $('sstatus').textContent = ev.status; } break;
     case 'mode': if (s) { s.mode = ev.mode; renderTabs(); if (s.id === current) renderStation(); } break;
     case 'analysis': if (s && ev.result.jeu_detecte) { s.game = ev.result; if (s.id === current) renderGame(); } break;
-    case 'alert': alerts.push(ev); renderAlerts(); break;
+    case 'alert': alerts.push(ev); renderAlerts(); raise(ev); break;
     case 'answer_start': if (s && s.id === current) startAnswer(ev.id); break;
     case 'answer_delta': if (answers[ev.id]) { answers[ev.id].raw += ev.text; paintAnswer(ev.id); } break;
-    case 'answer_end': break;
-    case 'answer_error': if (s && s.id === current) { const d = document.createElement('div'); d.className = 'ans err'; d.textContent = ev.error; $('answers').prepend(d); } break;
+    case 'answer_error': if (s && s.id === current) { const d = document.createElement('div'); d.className = 'ans err'; d.textContent = ev.error; $('answers').prepend(d); $('answersBox').hidden = false; } break;
   }
 }
 
+// ---------- vue Direct ----------
 function startAnswer(id) {
   $('answersBox').hidden = false;
   const d = document.createElement('div'); d.className = 'ans';
   $('answers').prepend(d); answers[id] = {el: d, raw: ''};
   while ($('answers').children.length > 8) $('answers').lastChild.remove();
+  beep(1);
 }
 function paintAnswer(id) {
   const a = answers[id];
   a.el.innerHTML = esc(a.raw).replace(/^(QUESTION|RÉPONSE|AUTRES):/gm, '<b>$1 :</b>');
 }
-
 function addLine(t, text) {
   const box = $('transcript'); const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
   const d = document.createElement('div'); d.className = 'line';
@@ -130,20 +249,21 @@ function addSong(t, title) {
   const d = document.createElement('div'); d.className = 'line song-line';
   d.innerHTML = `<time>${hm(t)}</time>♪ ${esc(title)}`; $('transcript').appendChild(d);
 }
-
 function renderTabs() {
   $('tabs').innerHTML = '';
   Object.values(S).forEach(s => {
     const b = document.createElement('button');
     b.className = 'tab' + (s.id === current ? ' on' : '') + (s.mode === 'direct' ? ' live' : '');
     b.innerHTML = `<span class="dot"></span>${esc(s.name)}`;
-    b.onclick = () => { current = s.id; renderAll(); };
+    b.onclick = () => { current = s.id; location.hash = s.id; renderAll(); };
     $('tabs').appendChild(b);
   });
+  if (!Object.keys(S).length) $('tabs').innerHTML = '<span class="empty">Aucune radio : ajoute-en une dans l\'onglet Radios.</span>';
 }
-
 function renderStation() {
-  const s = S[current]; if (!s) return;
+  const s = S[current];
+  if (!s) { $('sname').textContent = ''; $('modeBtn').hidden = true; $('transcript').innerHTML = ''; return; }
+  $('modeBtn').hidden = false;
   const live = s.mode === 'direct';
   document.body.classList.toggle('direct', live);
   $('sname').textContent = s.name;
@@ -152,13 +272,12 @@ function renderStation() {
   $('modeLbl').textContent = live ? '· EN DIRECT (réponses IA actives)' : '· surveillance (IA locale)';
   const btn = $('modeBtn');
   btn.textContent = live ? 'Arrêter le mode direct' : 'Passer en mode direct';
-  btn.className = 'mode' + (live ? ' stop' : '');
-  btn.onclick = () => fetch(`api/stations/${s.id}/mode/${live ? 'surveillance' : 'direct'}`, {method: 'POST'});
+  btn.className = 'btn' + (live ? ' red' : '');
+  btn.onclick = () => api(`api/stations/${s.id}/mode/${live ? 'surveillance' : 'direct'}`, {method: 'POST'});
   $('answersBox').hidden = !live && !$('answers').children.length;
   $('transcript').innerHTML = ''; s.lines.forEach(l => addLine(l.t, l.text));
   renderGame(); renderGames();
 }
-
 function gameHtml(g) {
   const row = (k, v) => v && (Array.isArray(v) ? v.length : true) ? `<div><span class="k">${k} :</span> ${esc(Array.isArray(v) ? v.join(', ') : v)}</div>` : '';
   return `<div class="game"><strong>${esc(g.nom_du_jeu || 'Jeu')}</strong> <span class="k">(${esc(g.type)}${g.etat ? ', ' + esc(g.etat) : ''})</span>
@@ -178,9 +297,97 @@ function renderGames() {
 function renderAlerts() {
   $('alerts').className = alerts.length ? '' : 'empty';
   $('alerts').innerHTML = alerts.length ? alerts.slice().reverse().slice(0, 15).map(a =>
-    `<div class="alert ${a.urgent ? 'urgent' : ''}"><time>${hm(a.t)}</time><strong>${esc(a.title)}</strong>\n${esc(a.body)}</div>`).join('') : 'Aucune';
+    `<div class="alert ${a.urgent ? 'urgent' : ''}"><time>${hm(a.t)}</time><strong>${esc(a.title)}</strong>\n${esc(a.body)}${actionsHtml(a.actions)}</div>`).join('') : 'Aucune';
 }
 function renderAll() { renderTabs(); renderStation(); renderAlerts(); }
+
+// ---------- vue Radios ----------
+function renderMine() {
+  const rows = Object.values(S).map(s => `<tr><td><strong>${esc(s.name)}</strong><div class="muted" style="font-size:12px;word-break:break-all">${esc(s.url || '')}</div></td>
+    <td>${esc(s.status)}</td><td>${s.mode === 'direct' ? '🔴 direct' : 'surveillance'}</td>
+    <td><button class="btn grey" onclick="removeStation('${esc(s.id)}')">Retirer</button></td></tr>`);
+  $('mine').innerHTML = rows.join('') || '<tr><td class="empty">Aucune radio écoutée.</td></tr>';
+}
+async function removeStation(id) {
+  if (!confirm(`Arrêter d'écouter ${S[id].name} ? (l'historique est conservé)`)) return;
+  await api(`api/stations/${id}`, {method: 'DELETE'});
+  await boot(); renderMine();
+}
+let found = [];
+async function search() {
+  $('results').innerHTML = '<tr><td class="muted">Recherche…</td></tr>';
+  try { found = await api('api/radios/search?q=' + encodeURIComponent($('q').value)); }
+  catch (e) { $('results').innerHTML = `<tr><td class="empty">${esc(e.message)}</td></tr>`; return; }
+  const mine = new Set(Object.values(S).map(s => s.url));
+  $('results').innerHTML = found.map((r, i) => `<tr>
+      <td>${r.favicon ? `<img src="${esc(r.favicon)}" width="24" height="24" style="vertical-align:middle;border-radius:4px;margin-right:6px" onerror="this.remove()">` : ''}<strong>${esc(r.name)}</strong>
+        <div class="muted" style="font-size:12px">${esc(r.codec)} ${r.bitrate ? r.bitrate + ' kbit/s' : ''} · ${esc(r.tags).slice(0, 60)}</div></td>
+      <td id="pr${i}" class="muted">${r.ok ? '' : 'signalé en panne'}</td>
+      <td style="white-space:nowrap"><button class="btn grey" onclick="probe(${i})">Tester</button>
+        ${mine.has(r.url) ? '<span class="muted">déjà écoutée</span>' : `<button class="btn" onclick="addFound(${i}, this)">Ajouter</button>`}</td></tr>`).join('')
+    || '<tr><td class="empty">Aucune radio trouvée.</td></tr>';
+}
+async function probe(i) {
+  $('pr' + i).textContent = 'test…';
+  const r = await api('api/radios/probe', {method: 'POST', body: JSON.stringify({name: found[i].name, url: found[i].url})});
+  $('pr' + i).innerHTML = r.ok ? '<span style="color:var(--ok)">✓ lisible</span>' : `<span style="color:var(--live)">✗ ${esc(r.error)}</span>`;
+}
+async function addStation(name, url, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Test du flux…'; }
+  try {
+    const s = await api('api/stations', {method: 'POST', body: JSON.stringify({name, url})});
+    await boot(); renderMine(); current = s.id;
+    if (btn) btn.outerHTML = '<span style="color:var(--ok)">✓ ajoutée</span>';
+  } catch (e) {
+    alert(e.message);
+    if (btn) { btn.disabled = false; btn.textContent = 'Ajouter'; }
+  }
+}
+function addFound(i, btn) { addStation(found[i].name, found[i].url, btn); }
+$('qbtn').onclick = search; $('q').onkeydown = e => e.key === 'Enter' && search();
+$('madd').onclick = () => $('murl').value && addStation($('mname').value || 'Radio', $('murl').value, $('madd'));
+
+// ---------- vue Historique ----------
+let hidx = [];
+async function loadHistIndex() {
+  hidx = await api('api/history');
+  const keep = $('hst').value || current;
+  $('hst').innerHTML = hidx.map(h => `<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('');
+  if (hidx.some(h => h.id === keep)) $('hst').value = keep;
+  fillDates();
+}
+function fillDates() {
+  const h = hidx.find(x => x.id === $('hst').value);
+  const ds = (h && h.dates) || [];
+  $('hdate').innerHTML = ds.map(d => `<option>${d}</option>`).join('') || '<option value="">aucune donnée</option>';
+  loadHist();
+}
+let htimer = null;
+async function loadHist() {
+  const sid = $('hst').value, date = $('hdate').value;
+  if (!sid || !date) { $('hlist').innerHTML = 'Aucune donnée pour cette radio.'; $('hlist').className = 'empty'; return; }
+  $('hexp').href = `api/history/${sid}/${date}/export`;
+  const items = await api(`api/history/${sid}/${date}?detections=${$('hdet').checked}&q=${encodeURIComponent($('hq').value)}`);
+  $('hcount').textContent = `${items.length} éléments`;
+  $('hlist').className = '';
+  $('hlist').innerHTML = items.map(histItem).join('') || '<div class="empty">Rien.</div>';
+}
+function histItem(r) {
+  const t = `<time>${hm(r.t)}</time>`;
+  switch (r.kind) {
+    case 'transcription': return `<div class="h-item">${t}${esc(r.text)}</div>`;
+    case 'titres': return `<div class="h-item song">${t}♪ ${esc(r.title)}</div>`;
+    case 'analysis': { const g = r.result; return `<div class="h-item det">${t}<strong>Détection : ${esc(g.nom_du_jeu)}</strong> (${esc(g.type)}, ${esc(g.etat)})
+<span class="k">Règles :</span> ${esc(g.regles)}  <span class="k">Participer :</span> ${esc(g.comment_participer)}  <span class="k">Quand :</span> ${esc(g.quand)}${g.sujets_recherches && g.sujets_recherches.length ? `  <span class="k">À trouver :</span> ${esc(g.sujets_recherches.join(', '))}` : ''}</div>`; }
+    case 'alert': return `<div class="h-item al">${t}<strong>Alerte : ${esc(r.title)}</strong>\n${esc(r.body)}</div>`;
+    case 'mode': return `<div class="h-item">${t}<em>Mode ${esc(r.mode)} (${esc(r.reason)})</em></div>`;
+    case 'answer_end': return `<div class="h-item ia">${t}${esc(r.text)}</div>`;
+    case 'answer_error': return `<div class="h-item al">${t}Erreur IA : ${esc(r.error)}</div>`;
+    default: return '';
+  }
+}
+$('hst').onchange = fillDates; $('hdate').onchange = loadHist; $('hdet').onchange = loadHist;
+$('hq').oninput = () => { clearTimeout(htimer); htimer = setTimeout(loadHist, 300); };
 
 boot();
 </script>

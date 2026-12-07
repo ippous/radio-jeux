@@ -5,19 +5,25 @@ import asyncio
 import json
 import logging
 import os
+import re
 import secrets
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import yaml
 from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
+from pydantic import BaseModel
+
+from . import history
 from .analyzer import GameAnalyzer
 from .notifier import Notifier
-from .pipeline import StationPipeline
+from .pipeline import StationPipeline, _load_json, _save_json
+from .stream import probe_stream, search_stations
 from .transcriber import Transcriber
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
@@ -58,23 +64,63 @@ class Hub:
 hub = Hub()
 WS_TOKEN = secrets.token_urlsafe(24)  # remis à la page après authentification
 pipelines: dict[str, StationPipeline] = {}
+STATIONS_FILE = Path("data/stations.json")
+NAMES_FILE = Path("data/noms_radios.json")  # pour nommer l'historique des radios retirées
+
+
+class Ctx:
+    """Objets partagés, créés au démarrage."""
+    cfg: dict
+    transcriber: Transcriber
+    analyzer: GameAnalyzer
+    notifier: Notifier
+    stt_pool: ThreadPoolExecutor
+
+
+ctx = Ctx()
+
+
+def saved_stations() -> list[dict]:
+    return _load_json(STATIONS_FILE, None) or [s for s in ctx.cfg["stations"] if s.get("enabled")]
+
+
+def persist_stations() -> None:
+    _save_json(STATIONS_FILE, [{"id": p.id, "name": p.name, "url": p.url, "enabled": True}
+                               for p in pipelines.values()])
+
+
+async def start_station(st: dict) -> StationPipeline:
+    p = StationPipeline(st, ctx.cfg, ctx.transcriber, ctx.analyzer, ctx.notifier, hub.emit, hub.loop, ctx.stt_pool)
+    pipelines[p.id] = p
+    names = _load_json(NAMES_FILE, {})
+    if names.get(p.id) != p.name:
+        names[p.id] = p.name
+        _save_json(NAMES_FILE, names)
+    await asyncio.to_thread(p.start)
+    return p
+
+
+def slug(name: str) -> str:
+    base = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", name).encode("ascii", "ignore")
+                  .decode().lower()).strip("-")[:30] or "radio"
+    sid, i = base, 2
+    while sid in pipelines:
+        sid, i = f"{base}-{i}", i + 1
+    return sid
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    cfg = load_config()
+    cfg = ctx.cfg = load_config()
     hub.loop = asyncio.get_running_loop()
     w = cfg["whisper"]
-    transcriber = await asyncio.to_thread(Transcriber, w["model"], w["device"], w["compute_type"])
-    analyzer = GameAnalyzer(os.getenv("OLLAMA_HOST", cfg["ollama"]["host"]), cfg["ollama"]["model"])
-    asyncio.get_running_loop().run_in_executor(None, analyzer.ensure_model)
-    notifier = Notifier(cfg.get("notifications") if isinstance(cfg.get("notifications"), dict) else {})
-    stt_pool = ThreadPoolExecutor(max_workers=int(os.getenv("STT_WORKERS", "1")))
-    for st in cfg["stations"]:
-        if st.get("enabled"):
-            p = StationPipeline(st, cfg, transcriber, analyzer, notifier, hub.emit, hub.loop, stt_pool)
-            pipelines[p.id] = p
-            await asyncio.to_thread(p.start)
+    ctx.transcriber = await asyncio.to_thread(Transcriber, w["model"], w["device"], w["compute_type"])
+    ctx.analyzer = GameAnalyzer(os.getenv("OLLAMA_HOST", cfg["ollama"]["host"]), cfg["ollama"]["model"])
+    asyncio.get_running_loop().run_in_executor(None, ctx.analyzer.ensure_model)
+    notifier = ctx.notifier = Notifier(cfg.get("notifications") if isinstance(cfg.get("notifications"), dict) else {})
+    ctx.stt_pool = ThreadPoolExecutor(max_workers=int(os.getenv("STT_WORKERS", "1")))
+    for st in saved_stations():
+        await start_station(st)
     log.info("Radios actives : %s", ", ".join(pipelines) or "aucune")
     if not os.getenv("APP_PASSWORD"):
         log.warning("APP_PASSWORD vide : l'interface est ouverte à tous !")
@@ -115,6 +161,68 @@ async def set_mode(sid: str, mode: str):
         raise HTTPException(404)
     pipelines[sid].set_mode(mode, "manuel")
     return {"ok": True}
+
+
+# --- sélecteur de radios ------------------------------------------------------
+class StationIn(BaseModel):
+    name: str
+    url: str
+
+
+@app.get("/api/radios/search", dependencies=[Depends(check_auth)])
+async def radios_search(q: str = ""):
+    try:
+        return await asyncio.to_thread(search_stations, q)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(502, f"Annuaire radio-browser injoignable : {e}") from e
+
+
+@app.post("/api/radios/probe", dependencies=[Depends(check_auth)])
+async def radios_probe(st: StationIn):
+    return await asyncio.to_thread(probe_stream, st.url)
+
+
+@app.post("/api/stations", dependencies=[Depends(check_auth)])
+async def add_station(st: StationIn):
+    if any(p.url == st.url for p in pipelines.values()):
+        raise HTTPException(409, "Cette radio est déjà écoutée.")
+    res = await asyncio.to_thread(probe_stream, st.url)
+    if not res["ok"]:
+        raise HTTPException(422, f"Flux illisible : {res['error']}")
+    p = await start_station({"id": slug(st.name), "name": st.name.strip()[:60], "url": st.url})
+    persist_stations()
+    hub.emit({"type": "stations"})
+    return p.snapshot()
+
+
+@app.delete("/api/stations/{sid}", dependencies=[Depends(check_auth)])
+async def remove_station(sid: str):
+    p = pipelines.pop(sid, None)
+    if not p:
+        raise HTTPException(404)
+    await asyncio.to_thread(p.stop)
+    persist_stations()
+    hub.emit({"type": "stations"})
+    return {"ok": True}
+
+
+# --- historique -------------------------------------------------------------------
+@app.get("/api/history", dependencies=[Depends(check_auth)])
+async def history_index():
+    names = {**_load_json(NAMES_FILE, {}), **{p.id: p.name for p in pipelines.values()}}
+    return [{"id": sid, "name": names.get(sid, sid), "dates": history.dates(sid)}
+            for sid in sorted(set(history.stations_with_history()) | set(names))]
+
+
+@app.get("/api/history/{sid}/{date}", dependencies=[Depends(check_auth)])
+async def history_day(sid: str, date: str, detections: bool = False, q: str = ""):
+    return await asyncio.to_thread(history.day, sid, date, detections, q)
+
+
+@app.get("/api/history/{sid}/{date}/export", dependencies=[Depends(check_auth)])
+async def history_txt(sid: str, date: str):
+    text = await asyncio.to_thread(history.as_text, sid, date)
+    return PlainTextResponse(text, headers={"Content-Disposition": f'attachment; filename="{sid}-{date}.txt"'})
 
 
 @app.websocket("/ws")

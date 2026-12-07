@@ -30,7 +30,7 @@ class FakeA:
     def analyze(self, station, transcript, songs, known):
         return {"jeu_detecte": True, "nom_du_jeu": "Le jeu du jour", "type": "direct_audience",
                 "etat": "inscriptions_ouvertes", "regles": "Répondre à 3 questions", "comment_participer": "Appeler le 3216",
-                "quand": "maintenant", "gain": "1000 €", "sujets_recherches": [], "indices": [], "resume": "Appelez le 3216 pour gagner 1000 €"}
+                "quand": "maintenant", "heure_prevue": "", "dans_minutes": -1, "telephone": "32 16", "sms_numero": "71414", "sms_mot_cle": "JEU", "gain": "1000 €", "sujets_recherches": [], "indices": [], "resume": "Appelez le 3216 pour gagner 1000 €"}
 
 class FakeLive:
     def __init__(self, station, cfg, sink): self.sink = sink; self.n = 0
@@ -69,6 +69,24 @@ print("MANQUANT :", need - set(seen) or "rien")
 st = requests.get("http://127.0.0.1:18766/api/state", auth=("eric", "secret")).json()
 print("alertes:", [a["title"] for a in st["alerts"]]); print("mode final :", st["stations"][0]["mode"], "| jeux mémorisés :", [g["nom_du_jeu"] for g in st["stations"][0]["games"]])
 print("fichiers :", sorted(str(p) for p in __import__("pathlib").Path("data").rglob("*") if p.is_file()))
+A_ = st["alerts"][0]["actions"]; print("boutons :", A_)
+assert A_[0]["url"] == "tel:3216" and A_[1]["url"] == "sms:71414?body=JEU"
+auth = ("eric", "secret"); B = "http://127.0.0.1:18766"
+r = requests.post(B + "/api/stations", auth=auth, json={"name": "Radio Bis", "url": "http://127.0.0.1:1/x"}); print("ajout flux mort :", r.status_code, r.json()["detail"][:40])
+assert r.status_code == 422
+r = requests.post(B + "/api/stations", auth=auth, json={"name": "Chérie FM", "url": "http://127.0.0.1:18765/?b"}); print("ajout :", r.status_code, r.json()["id"])
+assert r.status_code == 200 and r.json()["id"] == "cherie-fm"
+print("stations.json :", open("data/stations.json").read().count('"id"'))
+assert requests.delete(B + "/api/stations/cherie-fm", auth=auth).status_code == 200
+idx = requests.get(B + "/api/history", auth=auth).json(); print("historique :", idx)
+d = idx[0]["dates"][0]
+items = requests.get(f"{B}/api/history/test/{d}", auth=auth).json()
+print("types :", sorted({i["kind"] for i in items}))
+dets = requests.get(f"{B}/api/history/test/{d}?detections=true", auth=auth).json()
+assert all(i["kind"] != "transcription" for i in dets) and dets
+txt = requests.get(f"{B}/api/history/test/{d}/export", auth=auth).text
+print(txt[:600])
+assert requests.get(f"{B}/api/history/..%2F..%2Fetc/{d}", auth=auth).json() in ([], {"detail": "Not Found"})
 srv.should_exit = True
 ok = not (need - set(seen)) and st["alerts"] and st["stations"][0]["mode"] == "direct"
 print("RÉSULTAT :", "OK" if ok else "ÉCHEC")

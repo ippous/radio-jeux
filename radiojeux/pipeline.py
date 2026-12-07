@@ -15,7 +15,7 @@ import numpy as np
 
 from .analyzer import GameAnalyzer
 from .live_ai import LiveAnswerer
-from .notifier import Notifier
+from .notifier import Notifier, game_actions
 from .stream import Chunker, StationStream, resolve_station_url
 from .transcriber import Transcriber
 
@@ -50,6 +50,7 @@ class StationPipeline:
         self.games_file = DATA / "jeux" / f"{self.id}.json"
         self.games: dict[str, dict] = _load_json(self.games_file, {})
         self._last_alert: tuple[str, str] | None = None
+        self._reminders: dict[str, threading.Timer] = {}
         self._stop = threading.Event()
 
     # --- démarrage ---------------------------------------------------------
@@ -66,6 +67,8 @@ class StationPipeline:
 
     def stop(self) -> None:
         self._stop.set()
+        for t in self._reminders.values():
+            t.cancel()
         if self.stream:
             self.stream.stop()
 
@@ -75,11 +78,13 @@ class StationPipeline:
         self.mode = mode
         w = self.cfg["whisper"]
         self.chunker.set_target(w["live_chunk_seconds"] if mode == "direct" else w["monitor_chunk_seconds"])
-        self.emit({"type": "mode", "station": self.id, "mode": mode, "reason": reason})
+        ev = {"type": "mode", "station": self.id, "mode": mode, "reason": reason, "t": time.time()}
+        self.emit(ev)
+        self._log("evenements", ev)
 
     def snapshot(self) -> dict:
         return {
-            "id": self.id, "name": self.name, "mode": self.mode, "status": self.status,
+            "id": self.id, "name": self.name, "url": self.url, "mode": self.mode, "status": self.status,
             "song": self.songs[-1] if self.songs else "",
             "lines": [{"t": t, "text": x} for t, x in list(self.lines)[-60:]],
             "game": self.last_game,
@@ -145,6 +150,8 @@ class StationPipeline:
             return
         self.last_game = res
         self._remember_game(res)
+        self._log("evenements", {"type": "analysis", "t": res["t"], "result": res})
+        self._schedule_reminder(res)
 
         key = ((res.get("nom_du_jeu") or "?").lower(), res.get("etat", ""))
         if key != self._last_alert and res.get("etat") in ("annonce", "inscriptions_ouvertes", "en_cours"):
@@ -168,10 +175,38 @@ class StationPipeline:
         if g.get("sujets_recherches"):
             parts.append("À trouver : " + ", ".join(g["sujets_recherches"]))
         body = "\n".join(p for p in parts if p)
-        urgent = g["etat"] == "inscriptions_ouvertes"
-        self.emit({"type": "alert", "station": self.id, "title": title, "body": body,
-                   "urgent": urgent, "t": time.time()})
-        threading.Thread(target=self.notifier.send, args=(title, body, urgent), daemon=True).start()
+        urgent = g["etat"] in ("inscriptions_ouvertes", "en_cours")
+        self._send_alert(title, body, urgent, g)
+
+    def _send_alert(self, title: str, body: str, urgent: bool, g: dict) -> None:
+        actions = game_actions(g, self.notifier.public_url, self.id)
+        ev = {"type": "alert", "station": self.id, "title": title, "body": body, "urgent": urgent,
+              "t": time.time(), "actions": [{"label": a, "url": u} for a, u in actions]}
+        self.emit(ev)
+        self._log("evenements", ev)
+        threading.Thread(target=self.notifier.send, args=(title, body, urgent, actions), daemon=True).start()
+
+    def _schedule_reminder(self, g: dict) -> None:
+        """Pour un jeu annoncé à une heure précise : rappel 2 min avant, puis à l'heure."""
+        if g.get("etat") != "annonce":
+            return
+        at = _target_time(g)
+        if not at:
+            return
+        name = g.get("nom_du_jeu") or "jeu"
+        for before, label in ((120, "dans 2 minutes"), (0, "maintenant")):
+            when = at - before
+            key = f"{name.lower()}@{int(at) // 60}:{before}"
+            delay = when - time.time()
+            if delay < 0 or key in self._reminders:
+                continue
+            title = f"{self.name} · Rappel : {name} {label}"
+            body = "Prépare-toi à jouer." + (f"\nParticiper : {g['comment_participer']}" if g.get("comment_participer") else "")
+            t = threading.Timer(delay, self._send_alert, args=(title, body, True, g))
+            t.daemon = True
+            t.start()
+            self._reminders[key] = t
+        self.emit({"type": "reminder", "station": self.id, "game": name, "at": at})
 
     def _remember_game(self, g: dict) -> None:
         """Mémorise les jeux et leurs règles, enrichies au fil des détections."""
@@ -194,9 +229,10 @@ class StationPipeline:
         self.emit({"type": "status", "station": self.id, "status": s})
 
     async def _emit_async(self, ev: dict) -> None:
-        ev.setdefault("station", self.id)
         ev["station"] = self.id
         self.emit(ev)
+        if ev["type"] in ("answer_end", "answer_error"):
+            self._log("evenements", {**ev, "t": time.time()})
 
     def _log(self, kind: str, rec: dict) -> None:
         day = time.strftime("%Y-%m-%d")
@@ -204,6 +240,24 @@ class StationPipeline:
         p.parent.mkdir(parents=True, exist_ok=True)
         with p.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def _target_time(g: dict) -> float | None:
+    """Heure (epoch) du jeu annoncé, d'après "dans_minutes" ou "heure_prevue"."""
+    now = time.time()
+    m = g.get("dans_minutes")
+    if isinstance(m, int) and 0 < m <= 180:
+        return now + m * 60
+    hp = (g.get("heure_prevue") or "").strip().replace("h", ":")
+    try:
+        hh, mm = (int(x) for x in hp.split(":")[:2])
+    except ValueError:
+        return None
+    lt = time.localtime(now)
+    at = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hh, mm, 0, 0, 0, -1))
+    if at < now - 60:
+        at += 86400
+    return at if at - now <= 12 * 3600 else None
 
 
 def _load_json(p: Path, default):
