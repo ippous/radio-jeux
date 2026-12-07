@@ -1,0 +1,41 @@
+# Déploiement sur le VPS Hostinger (Docker Manager, projet « radio-jeux »).
+# L'image est construite par GitHub Actions (.github/workflows/image.yml).
+# Le HTTPS est assuré par le Caddy de shetland-registre (réseau externe
+# shetland-registre_default), bloc :  radios.jaume-eric.com { reverse_proxy radiojeux:8765 }
+# Les secrets (APP_PASSWORD, ANTHROPIC_API_KEY, NTFY_URL…) sont dans les
+# variables d'environnement du projet sur le VPS, jamais dans git.
+services:
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - ollama:/root/.ollama
+
+  radiojeux:
+    image: ghcr.io/ippous/radio-jeux:latest
+    restart: unless-stopped
+    depends_on: [ollama]
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      PUBLIC_URL: https://radios.jaume-eric.com
+      APP_PASSWORD: ${APP_PASSWORD}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      NTFY_URL: ${NTFY_URL:-}
+      STT_WORKERS: ${STT_WORKERS:-1}
+    volumes:
+      - data:/app/data
+      - models:/models
+    networks:
+      default: {}
+      proxy:
+        aliases: [radiojeux]
+
+networks:
+  proxy:
+    external: true
+    name: shetland-registre_default
+
+volumes:
+  ollama:
+  models:
+  data:
