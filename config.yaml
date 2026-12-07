@@ -1,0 +1,65 @@
+# Configuration de radio-jeux
+# Les URL de flux changent parfois : si une radio ne marche plus, lance
+#   python -m radiojeux.check
+# ou supprime la ligne "url" pour que l'outil la cherche tout seul sur radio-browser.info.
+
+stations:
+  - id: nrj
+    name: NRJ
+    url: https://scdn.nrjaudio.fm/adwz2/fr/30001/mp3_128.mp3?origine=fluxradios
+    enabled: true
+  - id: funradio
+    name: Fun Radio
+    enabled: false        # pas d'url : recherche automatique
+  - id: skyrock
+    name: Skyrock
+    enabled: false
+  - id: rtl2
+    name: RTL2
+    enabled: false
+  - id: rfm
+    name: RFM
+    enabled: false
+  - id: europe2
+    name: Europe 2
+    enabled: false
+  - id: cheriefm
+    name: Chérie FM
+    enabled: false
+  - id: nostalgie
+    name: Nostalgie
+    enabled: false
+
+# Transcription locale (faster-whisper)
+whisper:
+  model: small            # tiny / base / small / medium / large-v3 (plus gros = plus juste mais plus lent)
+  device: auto            # auto / cuda / cpu
+  compute_type: default   # default, int8 (CPU), float16 (GPU)
+  monitor_chunk_seconds: 12   # surveillance : tranches longues, moins de CPU
+  live_chunk_seconds: 3       # mode direct : tranches courtes, latence faible
+
+# IA locale pour la détection des jeux (Ollama)
+ollama:
+  host: http://127.0.0.1:11434
+  model: qwen2.5:3b       # VPS sans GPU. Avec 16 Go de RAM ou plus : qwen2.5:7b (plus fiable)
+  analyze_every_seconds: 60
+  window_seconds: 180     # quantité de transcription relue à chaque analyse
+
+# IA grand public pour le mode direct (Claude)
+live_ai:
+  provider: claude
+  model: claude-opus-5-5
+  effort: low             # low = réponses les plus rapides
+  fast_mode: false        # true = jusqu'à 2,5x plus rapide, prix x2
+  window_seconds: 90      # contexte envoyé à l'IA à chaque nouveau morceau
+
+# Bascule automatique en mode direct quand un jeu d'audience démarre
+auto_live: true
+
+# Notifications Windows
+notifications: true
+
+# Interface web
+server:
+  host: 127.0.0.1
+  port: 8765

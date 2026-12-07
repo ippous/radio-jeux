@@ -1,0 +1,75 @@
+"""Test de bout en bout sans modèles : faux Whisper, fausse IA locale, fausse IA en direct.
+   python tests/fake_icy_server.py test.mp3 18765 &   puis   python tests/smoke_app.py"""
+import asyncio, json, os, sys, tempfile, threading, time
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import yaml, requests, websockets, uvicorn
+
+cfg = yaml.safe_load(open("config.yaml", encoding="utf-8"))
+cfg["stations"] = [{"id": "test", "name": "Radio Test", "url": "http://127.0.0.1:18765/", "enabled": True}]
+cfg["ollama"]["analyze_every_seconds"] = 2
+cfg["whisper"]["monitor_chunk_seconds"] = 2
+cfg["whisper"]["live_chunk_seconds"] = 1
+tmp = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False, encoding="utf-8"); yaml.safe_dump(cfg, tmp); tmp.close()
+os.environ["CONFIG"] = tmp.name
+os.environ["APP_PASSWORD"] = "secret"
+os.chdir(tempfile.mkdtemp())
+
+import radiojeux.app as A
+import radiojeux.pipeline as P
+
+class FakeT:
+    def __init__(self, *a): self.i = 0
+    def transcribe(self, audio, prompt=""):
+        self.i += 1
+        return ["NRJ, le jeu du jour ! Appelez le 3216 maintenant pour gagner mille euros.",
+                "Première question : dans les trois petits cochons, quel est le nom des cochons ?"][self.i % 2]
+
+class FakeA:
+    def __init__(self, *a): pass
+    def ensure_model(self): pass
+    def analyze(self, station, transcript, songs, known):
+        return {"jeu_detecte": True, "nom_du_jeu": "Le jeu du jour", "type": "direct_audience",
+                "etat": "inscriptions_ouvertes", "regles": "Répondre à 3 questions", "comment_participer": "Appeler le 3216",
+                "quand": "maintenant", "gain": "1000 €", "sujets_recherches": [], "indices": [], "resume": "Appelez le 3216 pour gagner 1000 €"}
+
+class FakeLive:
+    def __init__(self, station, cfg, sink): self.sink = sink; self.n = 0
+    def submit(self, text):
+        self.n += 1; n = self.n
+        async def go():
+            await self.sink({"type": "answer_start", "id": n})
+            await self.sink({"type": "answer_delta", "id": n, "text": "QUESTION: noms des 3 petits cochons\nRÉPONSE: Nif-Nif, Naf-Naf, Nouf-Nouf"})
+            await self.sink({"type": "answer_end", "id": n})
+        asyncio.ensure_future(go())
+
+A.Transcriber = FakeT; A.GameAnalyzer = FakeA; P.LiveAnswerer = FakeLive
+
+srv = uvicorn.Server(uvicorn.Config(A.app, host="127.0.0.1", port=18766, log_level="warning"))
+threading.Thread(target=srv.run, daemon=True).start()
+time.sleep(2)
+
+assert requests.get("http://127.0.0.1:18766/").status_code == 401, "page sans mot de passe"
+st = requests.get("http://127.0.0.1:18766/api/state", auth=("eric", "secret")).json()
+assert requests.get("http://127.0.0.1:18766/", auth=("x", "secret")).status_code == 200
+
+async def listen():
+    seen = {}
+    async with websockets.connect(f"ws://127.0.0.1:18766/ws?k={st['ws_token']}") as ws:
+        t0 = time.time()
+        while time.time() - t0 < 12:
+            try: ev = json.loads(await asyncio.wait_for(ws.recv(), 1))
+            except asyncio.TimeoutError: continue
+            seen.setdefault(ev["type"], ev)
+    return seen
+
+seen = asyncio.run(listen())
+for k, v in seen.items(): print(k, "→", json.dumps(v, ensure_ascii=False)[:140])
+need = {"transcript", "song", "analysis", "answer_start", "answer_delta"}  # alertes/mode : vérifiés via /api/state
+print("MANQUANT :", need - set(seen) or "rien")
+st = requests.get("http://127.0.0.1:18766/api/state", auth=("eric", "secret")).json()
+print("alertes:", [a["title"] for a in st["alerts"]]); print("mode final :", st["stations"][0]["mode"], "| jeux mémorisés :", [g["nom_du_jeu"] for g in st["stations"][0]["games"]])
+print("fichiers :", sorted(str(p) for p in __import__("pathlib").Path("data").rglob("*") if p.is_file()))
+srv.should_exit = True
+ok = not (need - set(seen)) and st["alerts"] and st["stations"][0]["mode"] == "direct"
+print("RÉSULTAT :", "OK" if ok else "ÉCHEC")
+sys.exit(0 if ok else 1)

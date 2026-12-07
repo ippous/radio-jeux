@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radio jeux</title>
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --line:#262a33; --txt:#e8e9ec; --mute:#8b90a0;
+          --accent:#4f8cff; --live:#ff4d5e; --ok:#35c46a; --warn:#f2b233; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--txt); }
+  header { display:flex; gap:8px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0 12px 0 0; }
+  .tab { background:var(--panel); border:1px solid var(--line); color:var(--txt); border-radius:999px; padding:5px 12px; cursor:pointer; }
+  .tab.on { border-color:var(--accent); }
+  .tab .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--mute); margin-right:6px; }
+  .tab.live .dot { background:var(--live); animation:pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity:.3; } }
+  main { display:grid; grid-template-columns: 1fr 340px; gap:14px; padding:14px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mute); margin:0 0 8px; }
+  .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
+  .bar .song { color:var(--mute); }
+  button.mode { border:0; border-radius:6px; padding:7px 12px; font-weight:600; cursor:pointer; background:var(--accent); color:#fff; }
+  button.mode.stop { background:var(--live); }
+  #answers .ans { border-left:3px solid var(--ok); padding:8px 10px; margin:0 0 8px; background:#12251a; border-radius:4px; white-space:pre-wrap; font-size:17px; }
+  #answers .ans b { color:#9ff0bb; }
+  #answers .err { border-left-color:var(--live); background:#2a1416; font-size:14px; }
+  #transcript { height:52vh; overflow:auto; font-size:16px; }
+  body.direct #transcript { font-size:19px; }
+  .line { padding:3px 0; border-bottom:1px solid #1e222a; }
+  .line time, .alert time { color:var(--mute); font-size:12px; margin-right:6px; }
+  .song-line { color:var(--accent); font-size:13px; }
+  .game { border-left:3px solid var(--warn); padding:6px 10px; margin-bottom:8px; }
+  .game .k { color:var(--mute); }
+  .alert { border-left:3px solid var(--warn); padding:6px 10px; margin-bottom:8px; white-space:pre-wrap; }
+  .alert.urgent { border-left-color:var(--live); }
+  .empty { color:var(--mute); font-style:italic; }
+  #conn { margin-left:auto; font-size:12px; color:var(--mute); }
+</style>
+</head>
+<body>
+<header><h1>📻 Radio jeux</h1><div id="tabs"></div><span id="conn">connexion…</span></header>
+<main>
+  <div>
+    <section>
+      <div class="bar">
+        <strong id="sname"></strong>
+        <button class="mode" id="modeBtn"></button>
+        <span class="song" id="song"></span>
+        <span class="song" id="sstatus"></span>
+      </div>
+      <div id="answersBox" hidden>
+        <h2>Réponses proposées</h2>
+        <div id="answers"></div>
+      </div>
+      <h2>Transcription <span id="modeLbl"></span></h2>
+      <div id="transcript"></div>
+    </section>
+  </div>
+  <div>
+    <section style="margin-bottom:14px"><h2>Jeu détecté</h2><div id="game" class="empty">Aucun pour l'instant</div></section>
+    <section style="margin-bottom:14px"><h2>Alertes</h2><div id="alerts" class="empty">Aucune</div></section>
+    <section><h2>Jeux connus sur cette radio</h2><div id="games" class="empty">Aucun</div></section>
+  </div>
+</main>
+<script>
+const S = {};          // stations par id
+let current = null;
+let alerts = [];
+const answers = {};    // id réponse -> élément
+
+const $ = id => document.getElementById(id);
+const hm = t => new Date(t * 1000).toLocaleTimeString('fr-FR', {hour:'2-digit', minute:'2-digit', second:'2-digit'});
+const esc = s => (s || '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+async function boot() {
+  const r = await fetch('api/state'); const st = await r.json();
+  st.stations.forEach(s => S[s.id] = s);
+  alerts = st.alerts || [];
+  current = current || (st.stations[0] && st.stations[0].id);
+  renderAll();
+  connect(st.ws_token);
+}
+
+function connect(token) {
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host +
+                           location.pathname.replace(/\/$/, '') + '/ws?k=' + encodeURIComponent(token));
+  ws.onopen = () => $('conn').textContent = '● en ligne';
+  ws.onclose = () => { $('conn').textContent = 'déconnecté, reconnexion…'; setTimeout(boot, 3000); };
+  ws.onmessage = e => handle(JSON.parse(e.data));
+}
+
+function handle(ev) {
+  const s = S[ev.station] || Object.values(S).find(x => x.name === ev.station);
+  switch (ev.type) {
+    case 'transcript': if (!s) return; s.lines.push({t: ev.t, text: ev.text}); if (s.lines.length > 300) s.lines.shift();
+      if (s.id === current) addLine(ev.t, ev.text); break;
+    case 'song': if (!s) return; s.song = ev.title; if (s.id === current) { $('song').textContent = '♪ ' + ev.title; addSong(ev.t, ev.title); } break;
+    case 'status': if (s) { s.status = ev.status; if (s.id === current) $('sstatus').textContent = ev.status; } break;
+    case 'mode': if (s) { s.mode = ev.mode; renderTabs(); if (s.id === current) renderStation(); } break;
+    case 'analysis': if (s && ev.result.jeu_detecte) { s.game = ev.result; if (s.id === current) renderGame(); } break;
+    case 'alert': alerts.push(ev); renderAlerts(); break;
+    case 'answer_start': if (s && s.id === current) startAnswer(ev.id); break;
+    case 'answer_delta': if (answers[ev.id]) { answers[ev.id].raw += ev.text; paintAnswer(ev.id); } break;
+    case 'answer_end': break;
+    case 'answer_error': if (s && s.id === current) { const d = document.createElement('div'); d.className = 'ans err'; d.textContent = ev.error; $('answers').prepend(d); } break;
+  }
+}
+
+function startAnswer(id) {
+  $('answersBox').hidden = false;
+  const d = document.createElement('div'); d.className = 'ans';
+  $('answers').prepend(d); answers[id] = {el: d, raw: ''};
+  while ($('answers').children.length > 8) $('answers').lastChild.remove();
+}
+function paintAnswer(id) {
+  const a = answers[id];
+  a.el.innerHTML = esc(a.raw).replace(/^(QUESTION|RÉPONSE|AUTRES):/gm, '<b>$1 :</b>');
+}
+
+function addLine(t, text) {
+  const box = $('transcript'); const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+  const d = document.createElement('div'); d.className = 'line';
+  d.innerHTML = `<time>${hm(t)}</time>${esc(text)}`; box.appendChild(d);
+  if (stick) box.scrollTop = box.scrollHeight;
+}
+function addSong(t, title) {
+  const d = document.createElement('div'); d.className = 'line song-line';
+  d.innerHTML = `<time>${hm(t)}</time>♪ ${esc(title)}`; $('transcript').appendChild(d);
+}
+
+function renderTabs() {
+  $('tabs').innerHTML = '';
+  Object.values(S).forEach(s => {
+    const b = document.createElement('button');
+    b.className = 'tab' + (s.id === current ? ' on' : '') + (s.mode === 'direct' ? ' live' : '');
+    b.innerHTML = `<span class="dot"></span>${esc(s.name)}`;
+    b.onclick = () => { current = s.id; renderAll(); };
+    $('tabs').appendChild(b);
+  });
+}
+
+function renderStation() {
+  const s = S[current]; if (!s) return;
+  const live = s.mode === 'direct';
+  document.body.classList.toggle('direct', live);
+  $('sname').textContent = s.name;
+  $('song').textContent = s.song ? '♪ ' + s.song : '';
+  $('sstatus').textContent = s.status || '';
+  $('modeLbl').textContent = live ? '· EN DIRECT (réponses IA actives)' : '· surveillance (IA locale)';
+  const btn = $('modeBtn');
+  btn.textContent = live ? 'Arrêter le mode direct' : 'Passer en mode direct';
+  btn.className = 'mode' + (live ? ' stop' : '');
+  btn.onclick = () => fetch(`api/stations/${s.id}/mode/${live ? 'surveillance' : 'direct'}`, {method: 'POST'});
+  $('answersBox').hidden = !live && !$('answers').children.length;
+  $('transcript').innerHTML = ''; s.lines.forEach(l => addLine(l.t, l.text));
+  renderGame(); renderGames();
+}
+
+function gameHtml(g) {
+  const row = (k, v) => v && (Array.isArray(v) ? v.length : true) ? `<div><span class="k">${k} :</span> ${esc(Array.isArray(v) ? v.join(', ') : v)}</div>` : '';
+  return `<div class="game"><strong>${esc(g.nom_du_jeu || 'Jeu')}</strong> <span class="k">(${esc(g.type)}${g.etat ? ', ' + esc(g.etat) : ''})</span>
+    ${row('Règles', g.regles)}${row('Participer', g.comment_participer)}${row('Quand', g.quand)}
+    ${row('Gain', g.gain)}${row('À trouver', g.sujets_recherches)}${row('Indices', g.indices)}</div>`;
+}
+function renderGame() {
+  const g = S[current] && S[current].game;
+  $('game').className = g ? '' : 'empty';
+  $('game').innerHTML = g ? gameHtml(g) + (g.resume ? `<div>${esc(g.resume)}</div>` : '') : "Aucun pour l'instant";
+}
+function renderGames() {
+  const gs = (S[current] && S[current].games) || [];
+  $('games').className = gs.length ? '' : 'empty';
+  $('games').innerHTML = gs.length ? gs.map(gameHtml).join('') : 'Aucun';
+}
+function renderAlerts() {
+  $('alerts').className = alerts.length ? '' : 'empty';
+  $('alerts').innerHTML = alerts.length ? alerts.slice().reverse().slice(0, 15).map(a =>
+    `<div class="alert ${a.urgent ? 'urgent' : ''}"><time>${hm(a.t)}</time><strong>${esc(a.title)}</strong>\n${esc(a.body)}</div>`).join('') : 'Aucune';
+}
+function renderAll() { renderTabs(); renderStation(); renderAlerts(); }
+
+boot();
+</script>
+</body>
+</html>

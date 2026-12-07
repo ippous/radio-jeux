@@ -1,0 +1,44 @@
+# Lancement :  cp .env.example .env  (puis remplis-le)  &&  docker compose up -d --build
+services:
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - ollama:/root/.ollama
+    # Décommente si le VPS a une carte NVIDIA (et nvidia-container-toolkit installé) :
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices: [{ driver: nvidia, count: all, capabilities: [gpu] }]
+
+  radiojeux:
+    build: .
+    restart: unless-stopped
+    depends_on: [ollama]
+    env_file: .env
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./data:/app/data
+      - models:/models
+    ports:
+      # Interface accessible sur http://IP_DU_VPS:8765 (protégée par APP_PASSWORD).
+      # Avec le profil https ci-dessous, remplace par "127.0.0.1:8765:8765".
+      - "8765:8765"
+
+  # HTTPS automatique avec ton nom de domaine :  docker compose --profile https up -d
+  caddy:
+    image: caddy:2
+    profiles: [https]
+    restart: unless-stopped
+    depends_on: [radiojeux]
+    ports: ["80:80", "443:443"]
+    command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to radiojeux:8765
+    volumes:
+      - caddy:/data
+
+volumes:
+  ollama:
+  models:
+  caddy:
