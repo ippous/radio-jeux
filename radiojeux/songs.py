@@ -150,6 +150,10 @@ class SongTracker:
         self.clip = float(cfg.get("clip_seconds", 12))
         self.delay = float(cfg.get("delay_after_change_seconds", 20))
         self.poll = float(cfg.get("poll_seconds", 0))
+        # NRJ peut garder le même code pendant toute une émission, chansons comprises : passé ce
+        # délai sans changement, on écoute à intervalle régulier comme pour une radio sans titre.
+        self.stale = float(cfg.get("stale_code_seconds", 240))
+        self._raw_since = 0.0
         self._audio: deque[np.ndarray] = deque()
         self._n = 0
         self.current: dict | None = None
@@ -185,9 +189,10 @@ class SongTracker:
         if self.current and now >= self.current.get("end", 0) and not self.current.get("ended"):
             self.current["ended"] = True
             self.on_song(None)
-        # Radio qui n'envoie aucun titre dans son flux : on interroge AudD à intervalle régulier,
-        # seulement quand aucun morceau n'est en cours.
-        if (self.poll > 0 and not self.raw and self.audd.enabled and not self.music_playing
+        # Radio sans titre dans son flux, ou code figé depuis longtemps : on interroge AudD à
+        # intervalle régulier, seulement quand aucun morceau n'est en cours.
+        stale = not self.raw or now - self._raw_since >= self.stale
+        if (self.poll > 0 and stale and self.audd.enabled and not self.music_playing
                 and not self._pending and now - self._last_poll >= self.poll):
             self._last_poll = now
             self._schedule(0, None)
@@ -197,6 +202,7 @@ class SongTracker:
         if raw == self.raw:
             return
         self.raw = raw
+        self._raw_since = time.time()
         if self._pending:
             self._pending.cancel()
             self._pending = None

@@ -65,3 +65,15 @@ n = len(Pool.jobs); p._on_chunk(noise, time.time()); assert len(Pool.jobs) == n,
 p._on_title("nrjaudio_2 - nrjaudio_2"); p._on_chunk(noise, time.time()); assert len(Pool.jobs) == n + 1
 assert p.snapshot()["song"] == ""
 print("OK pipeline")
+
+# Code figé (NRJ pendant une émission) : essais réguliers, chanson reconnue malgré un code « vide ».
+calls.clear(); ev2 = []
+t3 = S.SongTracker("x", {"delay_after_change_seconds": 0.05, "clip_seconds": 2, "poll_seconds": 0.2,
+                         "stale_code_seconds": 0.3}, FakeAudD(), ev2.append)
+t3.cache["nrjaudio_9 - nrjaudio_9"] = None
+for _ in range(6): t3.feed(noise)
+t3.on_icy_title("nrjaudio_9 - nrjaudio_9"); t3.feed(noise)
+assert not calls, "requête alors que le code est récent"
+time.sleep(0.4); t3.feed(noise); time.sleep(0.3)
+assert calls and ev2[-1]["title"] == "Houdini" and t3.can_skip_speech, ev2
+print("OK code figé")
