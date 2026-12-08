@@ -14,7 +14,7 @@
 
 ## L'interface web
 
-- **Direct** : un onglet par radio, transcription en temps réel (sans son), jeu détecté et ses règles, alertes, et en mode participation les réponses de l'IA au fil de l'eau. Boutons pour passer en mode direct et pour activer le mode participation.
+- **Direct** : un onglet par radio, transcription en temps réel (sans son), jeu détecté et ses règles, alertes, et en mode participation les réponses de l'IA au fil de l'eau. Boutons pour passer en mode direct et pour activer le mode participation. Le son est coupé par défaut ; le bouton **🔈 Écouter** joue le flux de la radio choisie dans le navigateur (relayé par l'appli, ce qui marche aussi pour les radios en HTTP ; flux HLS réencodés en MP3 ; 3 écoutes simultanées au plus, réglable avec `MAX_LISTENERS`).
 - **Radios** : recherche dans l'annuaire des radios françaises (radio-browser.info) ou URL collée. Chaque flux est **testé (quelques secondes décodées) avant d'être ajouté** ; on peut retirer une radio sans perdre son historique. La liste est enregistrée dans `data/stations.json`.
 - **Historique** : pour une radio et un jour, tout ce qui a été dit, les titres diffusés, les jeux détectés, les alertes envoyées, les bascules de mode et les réponses de l'IA. Filtre « détections seulement », recherche par mot, export `.txt` pour l'audit.
 

@@ -12,9 +12,10 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import requests
 import yaml
 from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from pydantic import BaseModel
@@ -23,7 +24,7 @@ from . import history
 from .analyzer import GameAnalyzer
 from .notifier import Notifier
 from .pipeline import StationPipeline, _load_json, _save_json
-from .stream import probe_stream, search_stations
+from .stream import UA, ffmpeg_path, probe_stream, search_stations
 from .transcriber import Transcriber
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
@@ -172,6 +173,81 @@ async def set_participation(sid: str, state: str, minutes: float | None = None):
         raise HTTPException(422, "minutes : entre 1 et 60")
     pipelines[sid].set_participation(state == "on", "manuel", minutes)
     return {"ok": True, "until": pipelines[sid].participation_until}
+
+
+# --- écoute dans le navigateur ------------------------------------------------------
+# Le flux passe par l'appli : la page est en HTTPS alors que beaucoup de radios
+# diffusent en HTTP (contenu mixte bloqué par les navigateurs), et cela évite CORS.
+# Rien n'est joué tant que l'utilisateur n'appuie pas sur « Écouter ».
+MAX_LISTENERS = int(os.getenv("MAX_LISTENERS", "3"))
+listeners = 0
+PASS_TYPES = ("audio/mpeg", "audio/mp3", "audio/aac", "audio/aacp", "audio/x-aac", "audio/ogg", "application/ogg")
+
+
+async def _passthrough(r):
+    """Relaie les octets du flux tel quel (pas de réencodage)."""
+    it = r.iter_content(16384)
+    try:
+        while True:
+            chunk = await asyncio.to_thread(next, it, None)
+            if not chunk:
+                break
+            yield chunk
+    finally:
+        await asyncio.to_thread(r.close)
+
+
+async def _transcode(url: str):
+    """HLS ou format exotique : ffmpeg le convertit en MP3 lisible partout."""
+    proc = await asyncio.create_subprocess_exec(
+        ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-user_agent", UA, "-i", url,
+        "-vn", "-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3", "pipe:1",
+        stdout=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.DEVNULL)
+    try:
+        while chunk := await proc.stdout.read(16384):
+            yield chunk
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+        await proc.wait()
+
+
+async def _counted(gen):
+    global listeners
+    try:
+        async for chunk in gen:
+            yield chunk
+    finally:
+        listeners -= 1
+
+
+@app.get("/api/stations/{sid}/listen", dependencies=[Depends(check_auth)])
+async def listen(sid: str):
+    global listeners
+    p = pipelines.get(sid)
+    if not p:
+        raise HTTPException(404)
+    if listeners >= MAX_LISTENERS:
+        raise HTTPException(429, "Trop d'écoutes simultanées.")
+    headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+    gen, media = None, "audio/mpeg"
+    if ".m3u8" not in p.url.lower():
+        try:
+            r = await asyncio.to_thread(requests.get, p.url, stream=True, timeout=15,
+                                        headers={"User-Agent": UA})
+            r.raise_for_status()
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(502, f"Flux injoignable : {e}") from e
+        ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()
+        if ctype in PASS_TYPES:
+            r.raw.decode_content = True
+            gen, media = _passthrough(r), ("audio/aac" if "aac" in ctype else ctype)
+        else:
+            r.close()
+    if gen is None:
+        gen = _transcode(p.url)
+    listeners += 1
+    return StreamingResponse(_counted(gen), media_type=media, headers=headers)
 
 
 # --- sélecteur de radios ------------------------------------------------------
