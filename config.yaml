@@ -63,7 +63,7 @@ live_ai:
 songs:
   skip_transcription_during_music: true
   max_requests_per_day: 300   # plafond AudD, toutes radios confondues
-  clip_seconds: 12            # durée de l'extrait envoyé
+  clip_seconds: 20            # durée de l'extrait envoyé (son d'origine du flux)
   delay_after_change_seconds: 20   # attendre la fin de l'intro / du jingle avant d'écouter
   poll_seconds: 120           # sans titre dans le flux, ou code figé : un essai toutes les 2 min hors chanson
   stale_code_seconds: 240     # code du flux inchangé depuis 4 min (NRJ en émission) : on passe en essais réguliers

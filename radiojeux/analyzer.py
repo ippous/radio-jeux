@@ -28,11 +28,12 @@ SCHEMA = {
         "sms_mot_cle": {"type": "string"},
         "gain": {"type": "string"},
         "sujets_recherches": {"type": "array", "items": {"type": "string"}},
+        "nombre_chansons": {"type": "integer"},
         "indices": {"type": "array", "items": {"type": "string"}},
         "resume": {"type": "string"},
     },
     "required": ["jeu_detecte", "nom_du_jeu", "type", "etat", "regles", "comment_participer",
-                 "quand", "heure_prevue", "dans_minutes", "telephone", "sms_numero", "sms_mot_cle", "gain", "sujets_recherches", "indices", "resume"],
+                 "quand", "heure_prevue", "dans_minutes", "telephone", "sms_numero", "sms_mot_cle", "gain", "sujets_recherches", "nombre_chansons", "indices", "resume"],
 }
 
 SYSTEM = """Tu analyses la transcription automatique (avec erreurs) d'une radio musicale française.
@@ -58,6 +59,7 @@ Règles strictes :
 - "telephone" : numéro à appeler, chiffres seulement (ex. "3216"), sinon "".
 - "sms_numero" / "sms_mot_cle" : numéro et mot-clé SMS (ex. "71414" / "JEU"), sinon "".
 - "sujets_recherches" : pour un jeu musical, ce qu'il faut trouver ou guetter (titre, artiste, mot, son).
+- "nombre_chansons" : si le jeu demande de reconnaître ou d'entendre un nombre précis de chansons (« les 5 titres », « 3 chansons mixées »), ce nombre ; sinon -1.
 - "indices" : indices déjà donnés à l'antenne.
 - "resume" : une phrase claire pour une notification.
 Réponds uniquement en JSON."""

@@ -69,7 +69,7 @@ class StationPipeline:
         if not self.url:
             self._set_status("URL du flux introuvable : ajoute-la dans config.yaml")
             return
-        self.stream = StationStream(self.url, self._on_audio, self._on_title)
+        self.stream = StationStream(self.url, self._on_audio, self._on_title, self.tracker.feed_raw)
         self.stream.start()
         threading.Thread(target=self._analysis_loop, daemon=True, name=f"analyse:{self.id}").start()
         self._set_status("écoute")
@@ -160,24 +160,70 @@ class StationPipeline:
         self._check_music_games(song)
 
     def _check_music_games(self, song: dict) -> None:
-        """Jeux musicaux : alerte quand le titre ou l'artiste guetté passe à l'antenne."""
-        games = list(self.games.values())
+        """Jeux musicaux : alerte quand un titre ou un artiste guetté passe à l'antenne, et quand il
+        ne manque plus qu'une chanson pour finir un jeu qui en demande N."""
+        games = dict(self.games)
         if self.last_game and self.last_game.get("type") == "musical":
-            games.append(self.last_game)
-        for g in games:
+            name = (self.last_game.get("nom_du_jeu") or "").lower()
+            k = next((k for k, g in games.items() if (g.get("nom_du_jeu") or "").lower() == name), name)
+            games[k] = {**games.get(k, {}), **self.last_game}
+        now = time.time()
+        for key, g in games.items():
             if g.get("type") != "musical":
                 continue
-            for subject in g.get("sujets_recherches") or []:
-                key = ((g.get("nom_du_jeu") or "").lower(), label(song).lower())
-                if key in self._song_alerts or not song_matches(song, subject):
+            name = g.get("nom_du_jeu") or "jeu musical"
+            prog = self._progress(key)
+            subjects = [x for x in g.get("sujets_recherches") or [] if x.strip()]
+            changed = False
+            for subject in subjects:
+                if not song_matches(song, subject):
                     continue
-                self._song_alerts.add(key)
-                name = g.get("nom_du_jeu") or "jeu musical"
-                title = f"{self.name} · ♪ {label(song)} passe maintenant !"
-                body = f"Jeu « {name} » : « {subject} » est à l'antenne."
+                if subject not in prog["trouves"]:
+                    prog["trouves"][subject] = label(song)
+                    changed = True
+                akey = (key, label(song).lower())
+                if akey not in self._song_alerts:
+                    self._song_alerts.add(akey)
+                    body = f"Jeu « {name} » : « {subject} » est à l'antenne."
+                    if g.get("comment_participer"):
+                        body += f"\nParticiper : {g['comment_participer']}"
+                    self._send_alert(f"{self.name} · ♪ {label(song)} passe maintenant !", body, True, g)
+            n = len(subjects) if len(subjects) >= 2 else int(g.get("nombre_chansons") or -1)
+            if not subjects and n >= 2 and now - _last_seen(g) < 30 * 60 and _last_state(g) != "termine":
+                # Jeu « reconnaître N chansons » sans liste : on compte les chansons diffusées
+                # depuis que le jeu est à l'antenne.
+                if label(song) not in prog["chansons"]:
+                    prog["chansons"].append(label(song))
+                    changed = True
+            found = len(prog["trouves"]) if subjects else len(prog["chansons"])
+            if changed:
+                self._save_progress(key, prog)
+            if n >= 2 and found == n - 1 and not prog.get("alerte_n_1"):
+                prog["alerte_n_1"] = True
+                self._save_progress(key, prog)
+                if subjects:
+                    missing = [x for x in subjects if x not in prog["trouves"]]
+                    lines = [f"✓ {x} ({prog['trouves'][x]})" for x in subjects if x in prog["trouves"]]
+                    body = f"Il manque : « {missing[0]} »\n" + "\n".join(lines)
+                else:
+                    body = "Chansons reconnues :\n" + "\n".join(f"✓ {x}" for x in prog["chansons"])
                 if g.get("comment_participer"):
                     body += f"\nParticiper : {g['comment_participer']}"
-                self._send_alert(title, body, True, g)
+                self._send_alert(f"{self.name} · {name} : {n - 1}/{n} chansons, plus qu'une !", body, True, g)
+
+    def _progress(self, key: str) -> dict:
+        """Avancement d'un jeu musical pour aujourd'hui (repart à zéro chaque jour)."""
+        day = time.strftime("%Y-%m-%d")
+        g = self.games.get(key)
+        p = (g or {}).get("progression") or {}
+        if p.get("jour") != day:
+            p = {"jour": day, "trouves": {}, "chansons": [], "alerte_n_1": False}
+        return p
+
+    def _save_progress(self, key: str, prog: dict) -> None:
+        if key in self.games:
+            self.games[key]["progression"] = prog
+            _save_json(self.games_file, self.games)
 
     def _on_chunk(self, audio: np.ndarray, start: float) -> None:
         # Pendant une chanson reconnue, pas de transcription : le titre suffit, et Whisper
@@ -314,6 +360,8 @@ class StationPipeline:
         for f in ("type", "regles", "comment_participer", "gain", "telephone", "sms_numero", "sms_mot_cle"):
             if g.get(f) and len(g[f]) >= len(old.get(f, "")):
                 old[f] = g[f]
+        if isinstance(g.get("nombre_chansons"), int) and g["nombre_chansons"] >= 2:
+            old["nombre_chansons"] = g["nombre_chansons"]
         old["sujets_recherches"] = sorted(set(old.get("sujets_recherches", [])) | set(g.get("sujets_recherches", [])))
         old["vu"] = (old.get("vu", []) + [{"t": g["t"], "etat": g.get("etat"), "quand": g.get("quand", "")}])[-50:]
         self.games[k] = old
@@ -336,6 +384,16 @@ class StationPipeline:
         p.parent.mkdir(parents=True, exist_ok=True)
         with p.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def _last_seen(g: dict) -> float:
+    vu = g.get("vu") or []
+    return max([v.get("t", 0) for v in vu] + [g.get("t", 0)])
+
+
+def _last_state(g: dict) -> str:
+    vu = g.get("vu") or []
+    return g.get("etat") or (vu[-1].get("etat", "") if vu else "")
 
 
 def _target_time(g: dict) -> float | None:

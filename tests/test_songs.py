@@ -16,8 +16,8 @@ assert not S.song_matches({"artist": "Dua Lipa", "title": "Houdini"}, "Lady Gaga
 calls = []
 class FakeAudD:
     enabled = True
-    def recognize(self, pcm):
-        calls.append(len(pcm))
+    def recognize(self, pcm, raw=None):
+        calls.append(raw or len(pcm))
         return {"artist": "Dua Lipa", "title": "Houdini", "album": "", "link": "https://lis.tn/x",
                 "duration": 185.0, "timecode": 30.0}
 
@@ -77,3 +77,34 @@ assert not calls, "requête alors que le code est récent"
 time.sleep(0.4); t3.feed(noise); time.sleep(0.3)
 assert calls and ev2[-1]["title"] == "Houdini" and t3.can_skip_speech, ev2
 print("OK code figé")
+
+# Son d'origine du flux : envoyé tel quel quand il est disponible.
+calls.clear(); ev4 = []
+t4 = S.SongTracker("y", {"delay_after_change_seconds": 0.05, "clip_seconds": 0.5}, FakeAudD(), ev4.append)
+for _ in range(6): t4.feed(noise)
+for _ in range(10): t4.feed_raw(b"ID3x", "audio/mpeg"); time.sleep(0.06)
+t4.on_icy_title("123 - 123"); time.sleep(0.2)
+assert calls and isinstance(calls[0], tuple) and calls[0][1] == "audio/mpeg" and calls[0][0].startswith(b"ID3x"), calls
+print("OK son d'origine")
+
+# Jeu « reconnaître N chansons » : alerte quand il n'en manque plus qu'une.
+def mk(sujets, n=-1):
+    out.clear()
+    q = P.StationPipeline({"id": "nrj2", "name": "NRJ"}, cfg, None, None, N(), out.append, None, Pool(), FakeAudD())
+    q.games = {"tiercé": {"nom_du_jeu": "Le tiercé musical", "type": "musical", "sujets_recherches": sujets,
+                          "nombre_chansons": n, "vu": [{"t": time.time(), "etat": "en_cours"}]}}
+    return q
+def play(q, artist, title):
+    q._on_song({"artist": artist, "title": title, "source": "empreinte"})
+def n1(): return [e for e in out if e["type"] == "alert" and "plus qu'une" in e["title"]]
+q = mk(["Houdini", "Angèle", "Flowers"])
+play(q, "Dua Lipa", "Houdini"); assert not n1()
+play(q, "Dua Lipa", "Houdini"); assert not n1()          # la même chanson ne compte qu'une fois
+play(q, "Angele", "Balance ton quoi"); a = n1()
+assert len(a) == 1 and "2/3" in a[0]["title"] and "Flowers" in a[0]["body"], a
+play(q, "Miley Cyrus", "Flowers"); assert len(n1()) == 1  # pas de nouvelle alerte
+q = mk([], 3)                                             # nombre connu, titres inconnus
+play(q, "A", "Un titre"); assert not n1()
+play(q, "B", "Deux titres"); a = n1()
+assert len(a) == 1 and "2/3" in a[0]["title"] and "Un titre" in a[0]["body"], a
+print("OK jeu N chansons")

@@ -86,6 +86,7 @@ Pendant une chanson, seul le titre compte : l'outil le reconnaît et coupe Whisp
 1. Si la radio envoie « Artiste - Titre » dans son flux (métadonnées ICY), il est utilisé tel quel (gratuit). Whisper continue alors, car certaines radios laissent ce titre affiché pendant la parole.
 2. Sinon, un extrait de 12 s est envoyé à [AudD](https://audd.io) (empreinte audio, comme Shazam) : `AUDD_API_TOKEN` dans `.env`. NRJ n'envoie qu'un code par morceau (« 4151 - 4151 ») : il sert de signal « nouveau morceau », et chaque code reconnu est mémorisé (`data/codes_titres/`), donc un titre ne coûte qu'une requête, la première fois qu'il passe.
 3. Jeux musicaux : quand un titre ou un artiste guetté (« sujets recherchés » d'un jeu musical) passe, une alerte part avec les boutons Appeler / SMS.
+4. Jeux « reconnaître N chansons » : l'outil compte les titres trouvés (liste des sujets, ou à défaut les chansons diffusées pendant le jeu quand seul le nombre N est connu) et envoie une alerte dès que N-1 sont trouvés, avec la liste et celui qui manque. Le compte repart à zéro chaque jour.
 
 Plafond : `songs.max_requests_per_day` (300 par défaut, toutes radios confondues).
 
