@@ -125,7 +125,7 @@ async def lifespan(_app: FastAPI):
     if not os.getenv("APP_PASSWORD"):
         log.warning("APP_PASSWORD vide : l'interface est ouverte à tous !")
     if not os.getenv("ANTHROPIC_API_KEY"):
-        log.warning("ANTHROPIC_API_KEY vide : le mode direct ne pourra pas proposer de réponses.")
+        log.warning("ANTHROPIC_API_KEY vide : le mode participation ne pourra pas proposer de réponses.")
     if not notifier.enabled:
         log.info("Aucune notification téléphone configurée (NTFY_URL ou TELEGRAM_*).")
     yield
@@ -161,6 +161,17 @@ async def set_mode(sid: str, mode: str):
         raise HTTPException(404)
     pipelines[sid].set_mode(mode, "manuel")
     return {"ok": True}
+
+
+@app.post("/api/stations/{sid}/participation/{state}", dependencies=[Depends(check_auth)])
+async def set_participation(sid: str, state: str, minutes: float | None = None):
+    """Seul interrupteur de l'IA cloud : on (ou prolonger) / off."""
+    if sid not in pipelines or state not in ("on", "off"):
+        raise HTTPException(404)
+    if minutes is not None and not 1 <= minutes <= 60:
+        raise HTTPException(422, "minutes : entre 1 et 60")
+    pipelines[sid].set_participation(state == "on", "manuel", minutes)
+    return {"ok": True, "until": pipelines[sid].participation_until}
 
 
 # --- sélecteur de radios ------------------------------------------------------

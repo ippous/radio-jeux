@@ -45,15 +45,19 @@ ollama:
   analyze_every_seconds: 60
   window_seconds: 180     # quantité de transcription relue à chaque analyse
 
-# IA grand public pour le mode direct (Claude)
+# IA cloud (Claude) : appelée UNIQUEMENT en mode participation, activé à la main dans l'interface
+# pour un jeu, et coupé tout seul au bout de participation_minutes, à la fin du jeu, ou au retour
+# en surveillance. Le reste du temps, tout est local (Whisper + Ollama).
 live_ai:
   provider: claude
   model: claude-opus-5-5
   effort: low             # low = réponses les plus rapides
   fast_mode: false        # true = jusqu'à 2,5x plus rapide, prix x2
   window_seconds: 90      # contexte envoyé à l'IA à chaque nouveau morceau
+  participation_minutes: 15   # durée max d'un mode participation (bouton « +15 min » pour prolonger)
 
-# Bascule automatique en mode direct quand un jeu d'audience démarre
+# Bascule automatique en mode direct (transcription rapide, 100 % locale) quand un jeu d'audience
+# démarre. N'active jamais l'IA cloud.
 auto_live: true
 
 # Notifications Windows
