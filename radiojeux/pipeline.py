@@ -69,7 +69,7 @@ class StationPipeline:
         if not self.url:
             self._set_status("URL du flux introuvable : ajoute-la dans config.yaml")
             return
-        self.stream = StationStream(self.url, self._on_audio, self._on_title)
+        self.stream = StationStream(self.url, self._on_audio, self._on_title, self.tracker.feed_raw)
         self.stream.start()
         threading.Thread(target=self._analysis_loop, daemon=True, name=f"analyse:{self.id}").start()
         self._set_status("écoute")

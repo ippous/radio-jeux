@@ -16,8 +16,8 @@ assert not S.song_matches({"artist": "Dua Lipa", "title": "Houdini"}, "Lady Gaga
 calls = []
 class FakeAudD:
     enabled = True
-    def recognize(self, pcm):
-        calls.append(len(pcm))
+    def recognize(self, pcm, raw=None):
+        calls.append(raw or len(pcm))
         return {"artist": "Dua Lipa", "title": "Houdini", "album": "", "link": "https://lis.tn/x",
                 "duration": 185.0, "timecode": 30.0}
 
@@ -77,3 +77,12 @@ assert not calls, "requête alors que le code est récent"
 time.sleep(0.4); t3.feed(noise); time.sleep(0.3)
 assert calls and ev2[-1]["title"] == "Houdini" and t3.can_skip_speech, ev2
 print("OK code figé")
+
+# Son d'origine du flux : envoyé tel quel quand il est disponible.
+calls.clear(); ev4 = []
+t4 = S.SongTracker("y", {"delay_after_change_seconds": 0.05, "clip_seconds": 0.5}, FakeAudD(), ev4.append)
+for _ in range(6): t4.feed(noise)
+for _ in range(10): t4.feed_raw(b"ID3x", "audio/mpeg"); time.sleep(0.06)
+t4.on_icy_title("123 - 123"); time.sleep(0.2)
+assert calls and isinstance(calls[0], tuple) and calls[0][1] == "audio/mpeg" and calls[0][0].startswith(b"ID3x"), calls
+print("OK son d'origine")

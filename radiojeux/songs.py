@@ -94,20 +94,26 @@ class AudD:
             self.usage_file.write_text(json.dumps(usage), encoding="utf-8")
             return True
 
-    def recognize(self, pcm: np.ndarray) -> dict | None | bool:
-        """Renvoie la chanson, None si rien n'est reconnu, False si la requête n'a pas pu se faire."""
+    def recognize(self, pcm: np.ndarray | None, raw: tuple[bytes, str] | None = None) -> dict | None | bool:
+        """Renvoie la chanson, None si rien n'est reconnu, False si la requête n'a pas pu se faire.
+        raw : le son d'origine du flux (bien plus fiable que le PCM 16 kHz mono de Whisper)."""
         if not self.enabled or not self._take_budget():
             return False
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(SAMPLE_RATE)
-            w.writeframes((np.clip(pcm, -1, 1) * 32767).astype(np.int16).tobytes())
+        if raw:
+            ext = {"audio/aac": "aac", "audio/aacp": "aac", "audio/ogg": "ogg"}.get(raw[1], "mp3")
+            upload = (f"extrait.{ext}", raw[0], raw[1])
+        else:
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(SAMPLE_RATE)
+                w.writeframes((np.clip(pcm, -1, 1) * 32767).astype(np.int16).tobytes())
+            upload = ("extrait.wav", buf.getvalue(), "audio/wav")
         try:
             r = requests.post(AUDD_URL, timeout=30,
                               data={"api_token": self.token, "return": "spotify,deezer"},
-                              files={"file": ("extrait.wav", buf.getvalue(), "audio/wav")})
+                              files={"file": upload})
             r.raise_for_status()
             js = r.json()
         except Exception as e:  # noqa: BLE001
@@ -147,7 +153,7 @@ class SongTracker:
         self.cfg = cfg
         self.audd = audd
         self.on_song = on_song
-        self.clip = float(cfg.get("clip_seconds", 12))
+        self.clip = float(cfg.get("clip_seconds", 20))
         self.delay = float(cfg.get("delay_after_change_seconds", 20))
         self.poll = float(cfg.get("poll_seconds", 0))
         # NRJ peut garder le même code pendant toute une émission, chansons comprises : passé ce
@@ -155,12 +161,15 @@ class SongTracker:
         self.stale = float(cfg.get("stale_code_seconds", 240))
         self._raw_since = 0.0
         self._audio: deque[np.ndarray] = deque()
+        self._raw: deque[tuple[float, bytes]] = deque()
+        self._raw_type = ""
         self._n = 0
         self.current: dict | None = None
         self.raw = ""
         self._pending: threading.Timer | None = None
         self._last_poll = 0.0
-        self.cache_file = DATA / "codes_titres" / f"{station_id}.json"
+        # v2 : les premiers résultats (extraits 16 kHz de 12 s) étaient peu fiables.
+        self.cache_file = DATA / "codes_titres" / f"{station_id}.v2.json"
         try:
             self.cache: dict[str, dict | None] = json.loads(self.cache_file.read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001
@@ -196,6 +205,18 @@ class SongTracker:
                 and not self._pending and now - self._last_poll >= self.poll):
             self._last_poll = now
             self._schedule(0, None)
+
+    def feed_raw(self, data: bytes, content_type: str) -> None:
+        now = time.time()
+        self._raw.append((now, data))
+        self._raw_type = content_type
+        while self._raw and self._raw[0][0] < now - self.clip:
+            self._raw.popleft()
+
+    def _raw_clip(self) -> tuple[bytes, str] | None:
+        if not self._raw or time.time() - self._raw[-1][0] > 5 or self._raw[-1][0] - self._raw[0][0] < self.clip * 0.6:
+            return None
+        return b"".join(d for _, d in self._raw), self._raw_type
 
     def on_icy_title(self, raw: str) -> None:
         raw = raw.strip()
@@ -236,7 +257,7 @@ class SongTracker:
         pcm = np.concatenate(list(self._audio))
         if np.sqrt(np.mean(pcm ** 2)) < 0.01:
             return
-        res = self.audd.recognize(pcm)
+        res = self.audd.recognize(pcm, self._raw_clip())
         if res is False:
             return
         if code is not None:

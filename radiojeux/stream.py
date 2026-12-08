@@ -94,13 +94,16 @@ class StationStream:
     """Lit un flux en continu (reconnexion automatique) et appelle :
     - on_audio(np.ndarray float32) avec des blocs de ~0,5 s
     - on_title(str) quand le titre diffusé change
+    - on_raw(bytes, content_type) avec le son d'origine (flux Icecast/Shoutcast), pour la reconnaissance
     """
 
     def __init__(self, url: str, on_audio: Callable[[np.ndarray], None],
-                 on_title: Callable[[str], None] | None = None):
+                 on_title: Callable[[str], None] | None = None,
+                 on_raw: Callable[[bytes, str], None] | None = None):
         self.url = url
         self.on_audio = on_audio
         self.on_title = on_title or (lambda t: None)
+        self.on_raw = on_raw or (lambda b, c: None)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_title = ""
@@ -158,6 +161,7 @@ class StationStream:
                           headers={"Icy-MetaData": "1", "User-Agent": UA}) as r:
             r.raise_for_status()
             metaint = int(r.headers.get("icy-metaint", 0) or 0)
+            ctype = r.headers.get("content-type", "audio/mpeg").split(";")[0].strip()
             proc = self._spawn_ffmpeg("pipe:0")
             reader = threading.Thread(target=self._pump_pcm, args=(proc,), daemon=True)
             reader.start()
@@ -170,6 +174,7 @@ class StationStream:
                         if not audio:
                             break
                         proc.stdin.write(audio)
+                        self.on_raw(audio, ctype)
                         n = _read_exact(raw, 1)
                         if not n:
                             break
@@ -181,6 +186,7 @@ class StationStream:
                         if not chunk:
                             break
                         proc.stdin.write(chunk)
+                        self.on_raw(chunk, ctype)
                     if proc.poll() is not None:
                         raise RuntimeError("ffmpeg s'est arrêté")
             finally:
