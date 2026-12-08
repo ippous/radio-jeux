@@ -8,12 +8,13 @@
   - jeu musical → les sujets à trouver ou à guetter (titre, artiste, mot, son) + les titres diffusés (métadonnées du flux)
   - les jeux et leurs règles sont mémorisés par radio (`data/jeux/`) et s'enrichissent au fil des jours
   - tout est journalisé par radio et par jour (`data/transcription/`, `data/titres/`, `data/evenements/`)
-- **Mode direct** (automatique quand un jeu d'audience démarre, ou bouton) : transcription en temps réel à l'écran, découpée en tranches de 3 s, envoyée en continu à Claude qui affiche **la réponse dès que la question est entendue**.
+- **Mode direct** (automatique quand un jeu d'audience démarre, ou bouton) : transcription en temps réel à l'écran, découpée en tranches de 3 s, 100 % locale.
+- **Mode participation** (uniquement à la main, bouton « Je participe à un jeu ») : la transcription part en continu vers Claude qui affiche **la réponse dès que la question est entendue**. C'est le seul moment où l'IA cloud est appelée. Il se coupe tout seul au bout de 15 min (bouton « +15 min » pour prolonger), 2 min après la fin détectée du jeu, ou au retour en surveillance.
   Ex. : « Dans les trois petits cochons, quel est le nom des cochons ? » → `RÉPONSE: Nif-Nif, Naf-Naf, Nouf-Nouf`
 
 ## L'interface web
 
-- **Direct** : un onglet par radio, transcription en temps réel (sans son), jeu détecté et ses règles, alertes, et en mode direct les réponses de l'IA au fil de l'eau. Bouton pour passer en mode direct à la main.
+- **Direct** : un onglet par radio, transcription en temps réel (sans son), jeu détecté et ses règles, alertes, et en mode participation les réponses de l'IA au fil de l'eau. Boutons pour passer en mode direct et pour activer le mode participation.
 - **Radios** : recherche dans l'annuaire des radios françaises (radio-browser.info) ou URL collée. Chaque flux est **testé (quelques secondes décodées) avant d'être ajouté** ; on peut retirer une radio sans perdre son historique. La liste est enregistrée dans `data/stations.json`.
 - **Historique** : pour une radio et un jour, tout ce qui a été dit, les titres diffusés, les jeux détectés, les alertes envoyées, les bascules de mode et les réponses de l'IA. Filtre « détections seulement », recherche par mot, export `.txt` pour l'audit.
 
@@ -35,7 +36,7 @@ flux radio ──HTTP──▶ ffmpeg (PCM 16 kHz, pas de sortie son) ──▶ 
                                                                        │
                        ┌───────────────────────────────────────────────┤
                        ▼                                               ▼
-     surveillance : Ollama toutes les 60 s               mode direct : Claude en streaming
+     surveillance : Ollama toutes les 60 s               mode participation : Claude en streaming
      (jeu ? règles ? appels ouverts ? sujets ?)          à chaque nouvelle tranche de texte
                        │                                               │
                        ▼                                               ▼
@@ -72,8 +73,9 @@ Au premier lancement, Whisper (~500 Mo pour `small`) et le modèle Ollama (~2 Go
 | `stations` | Radios écoutées (`enabled: true`). Sans `url`, l'outil cherche le flux sur radio-browser.info. |
 | `whisper.model` | `small` par défaut. `medium` est plus juste mais ~3x plus lent sur CPU. |
 | `ollama.model` | `qwen2.5:3b` pour un VPS sans GPU ; `qwen2.5:7b` si 16 Go de RAM ou plus. |
-| `live_ai.model` / `effort` / `fast_mode` | Modèle Claude du mode direct. `effort: low` = réponses les plus rapides ; `fast_mode: true` va encore plus vite pour un prix doublé. |
-| `auto_live` | Bascule toute seule en mode direct quand un jeu d'audience commence. |
+| `live_ai.model` / `effort` / `fast_mode` | Modèle Claude du mode participation. `effort: low` = réponses les plus rapides ; `fast_mode: true` va encore plus vite pour un prix doublé. |
+| `auto_live` | Bascule toute seule en mode direct (local) quand un jeu d'audience commence. N'active jamais l'IA cloud. |
+| `live_ai.participation_minutes` | Durée max d'un mode participation (15 min par défaut). |
 
 **Ressources** : comptez ~1 cœur par radio surveillée pour Whisper `small`, plus 4 Go de RAM pour Ollama `qwen2.5:3b`. Un VPS 4 cœurs / 8 Go tient 1 à 2 radios.
 
@@ -87,7 +89,7 @@ python tests/fake_icy_server.py test.mp3 18765 & python tests/smoke_app.py   # t
 
 ## Coûts
 
-La surveillance est gratuite (tout est local). Le mode direct appelle Claude à chaque tranche de 3 s tant qu'il est actif : quelques centimes par jeu, d'où la sortie automatique du mode direct quand le jeu est terminé.
+La surveillance est gratuite (tout est local). Seul le mode participation appelle Claude, à chaque tranche de 3 s tant qu'il est actif : quelques centimes par jeu. Il ne s'active jamais tout seul et se coupe à l'échéance.
 
 ## À savoir
 

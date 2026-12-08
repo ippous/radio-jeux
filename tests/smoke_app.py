@@ -32,9 +32,12 @@ class FakeA:
                 "etat": "inscriptions_ouvertes", "regles": "Répondre à 3 questions", "comment_participer": "Appeler le 3216",
                 "quand": "maintenant", "heure_prevue": "", "dans_minutes": -1, "telephone": "32 16", "sms_numero": "71414", "sms_mot_cle": "JEU", "gain": "1000 €", "sujets_recherches": [], "indices": [], "resume": "Appelez le 3216 pour gagner 1000 €"}
 
+CLOUD_CALLS = []
+
 class FakeLive:
     def __init__(self, station, cfg, sink): self.sink = sink; self.n = 0
     def submit(self, text):
+        CLOUD_CALLS.append(time.time())
         self.n += 1; n = self.n
         async def go():
             await self.sink({"type": "answer_start", "id": n})
@@ -62,7 +65,28 @@ async def listen():
             seen.setdefault(ev["type"], ev)
     return seen
 
+seen0 = asyncio.run(listen())
+# Sans mode participation : bascule en direct possible (local), mais aucun appel à l'IA cloud.
+st = requests.get("http://127.0.0.1:18766/api/state", auth=("eric", "secret")).json()
+print("avant participation : mode", st["stations"][0]["mode"], "| appels cloud :", len(CLOUD_CALLS))
+assert st["stations"][0]["mode"] == "direct" and not CLOUD_CALLS and "answer_start" not in seen0
+assert st["stations"][0]["participation_until"] is None
+r = requests.post("http://127.0.0.1:18766/api/stations/test/participation/on", auth=("eric", "secret")).json()
+assert r["until"] and r["until"] > time.time() + 14 * 60, r
+assert requests.post("http://127.0.0.1:18766/api/stations/test/participation/on?minutes=600", auth=("eric", "secret")).status_code == 422
 seen = asyncio.run(listen())
+assert CLOUD_CALLS and seen.get("participation") is None  # l'événement on est passé avant l'écoute
+n = len(CLOUD_CALLS)
+assert requests.post("http://127.0.0.1:18766/api/stations/test/participation/off", auth=("eric", "secret")).status_code == 200
+time.sleep(3)
+print("appels cloud pendant participation :", n, "| après arrêt :", len(CLOUD_CALLS) - n)
+assert len(CLOUD_CALLS) - n <= 1  # au plus une tranche déjà en vol
+# Arrêt automatique à l'échéance
+P_ = A.pipelines["test"]; P_.set_participation(True, "test", minutes=0.05); assert P_.participating
+time.sleep(4); assert not P_.participating and P_._participation_timer is None
+k = len(CLOUD_CALLS); time.sleep(3); assert len(CLOUD_CALLS) == k, "IA cloud appelée après l'échéance"
+# Retour en surveillance = participation coupée
+P_.set_participation(True, "test"); P_.set_mode("surveillance", "manuel"); assert not P_.participating
 for k, v in seen.items(): print(k, "→", json.dumps(v, ensure_ascii=False)[:140])
 need = {"transcript", "song", "analysis", "answer_start", "answer_delta"}  # alertes/mode : vérifiés via /api/state
 print("MANQUANT :", need - set(seen) or "rien")
@@ -88,6 +112,6 @@ txt = requests.get(f"{B}/api/history/test/{d}/export", auth=auth).text
 print(txt[:600])
 assert requests.get(f"{B}/api/history/..%2F..%2Fetc/{d}", auth=auth).json() in ([], {"detail": "Not Found"})
 srv.should_exit = True
-ok = not (need - set(seen)) and st["alerts"] and st["stations"][0]["mode"] == "direct"
+ok = not (need - set(seen)) and st["alerts"] and st["stations"][0]["mode"] == "surveillance"
 print("RÉSULTAT :", "OK" if ok else "ÉCHEC")
 sys.exit(0 if ok else 1)

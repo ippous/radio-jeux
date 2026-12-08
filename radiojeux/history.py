@@ -76,6 +76,9 @@ def as_text(sid: str, date: str) -> str:
             lines.append(f"{ts}  [ALERTE] {r['title']} — {r['body']}".replace("\n", " · "))
         elif k == "mode":
             lines.append(f"{ts}  [MODE] {r['mode']} ({r.get('reason', '')})")
+        elif k == "participation":
+            etat = "activé" if r.get("on") else "coupé"
+            lines.append(f"{ts}  [PARTICIPATION] IA cloud {etat} ({r.get('reason', '')})")
         elif k == "answer_end":
             lines.append(f"{ts}  [RÉPONSE IA] {r.get('text', '')}".replace("\n", " · "))
         elif k == "answer_error":

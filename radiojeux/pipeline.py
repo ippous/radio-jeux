@@ -38,7 +38,11 @@ class StationPipeline:
         self.emit = emit
         self.loop = loop
         self.stt_pool = stt_pool
-        self.mode = "surveillance"  # ou "direct"
+        self.mode = "surveillance"  # ou "direct" (transcription rapide, toujours locale)
+        # Mode participation : seul cas où l'IA cloud est appelée. Activé uniquement à la main,
+        # coupé tout seul à l'échéance, à la fin du jeu ou au retour en surveillance.
+        self.participation_until: float | None = None
+        self._participation_timer: threading.Timer | None = None
         self.lines: deque[tuple[float, str]] = deque(maxlen=2000)
         self.songs: deque[str] = deque(maxlen=30)
         self.last_game: dict | None = None
@@ -67,12 +71,15 @@ class StationPipeline:
 
     def stop(self) -> None:
         self._stop.set()
+        self.set_participation(False, "radio arrêtée")
         for t in self._reminders.values():
             t.cancel()
         if self.stream:
             self.stream.stop()
 
     def set_mode(self, mode: str, reason: str = "") -> None:
+        if mode == "surveillance":
+            self.set_participation(False, reason)
         if mode == self.mode:
             return
         self.mode = mode
@@ -82,9 +89,39 @@ class StationPipeline:
         self.emit(ev)
         self._log("evenements", ev)
 
+    @property
+    def participating(self) -> bool:
+        return self.participation_until is not None and time.time() < self.participation_until
+
+    def set_participation(self, on: bool, reason: str = "", minutes: float | None = None) -> None:
+        """Active (ou prolonge) / coupe le mode participation, le seul qui appelle l'IA cloud."""
+        if self._participation_timer:
+            self._participation_timer.cancel()
+            self._participation_timer = None
+        if not on:
+            if self.participation_until is None:
+                return
+            self.participation_until = None
+        else:
+            minutes = minutes or float(self.cfg["live_ai"].get("participation_minutes", 15))
+            self.participation_until = time.time() + minutes * 60
+            t = self._participation_timer = threading.Timer(minutes * 60, self._participation_expired)
+            t.daemon = True
+            t.start()
+            self.set_mode("direct", "mode participation")
+        ev = {"type": "participation", "station": self.id, "on": on, "until": self.participation_until,
+              "reason": reason, "t": time.time()}
+        self.emit(ev)
+        self._log("evenements", ev)
+
+    def _participation_expired(self) -> None:
+        self._participation_timer = None
+        self.set_participation(False, "temps écoulé")
+
     def snapshot(self) -> dict:
         return {
-            "id": self.id, "name": self.name, "url": self.url, "mode": self.mode, "status": self.status,
+            "id": self.id, "name": self.name, "url": self.url, "mode": self.mode,
+            "participation_until": self.participation_until if self.participating else None, "status": self.status,
             "song": self.songs[-1] if self.songs else "",
             "lines": [{"t": t, "text": x} for t, x in list(self.lines)[-60:]],
             "game": self.last_game,
@@ -120,7 +157,7 @@ class StationPipeline:
         self.lines.append((start, text))
         self.emit({"type": "transcript", "station": self.id, "t": start, "text": text, "mode": self.mode})
         self._log("transcription", {"t": start, "text": text})
-        if self.mode == "direct":
+        if self.mode == "direct" and self.participating:
             window = self._window(self.cfg["live_ai"]["window_seconds"])
             self.loop.call_soon_threadsafe(self.live.submit, window)
 
@@ -145,7 +182,8 @@ class StationPipeline:
         res["t"] = time.time()
         self.emit({"type": "analysis", "station": self.id, "result": res})
         if not res.get("jeu_detecte") or res.get("type") == "aucun":
-            if self.mode == "direct" and self.last_game and time.time() - self.last_game["t"] > 600:
+            if (self.mode == "direct" and not self.participating and self.last_game
+                    and time.time() - self.last_game["t"] > 600):
                 self.set_mode("surveillance", "plus de jeu détecté depuis 10 min")
             return
         self.last_game = res
@@ -162,7 +200,13 @@ class StationPipeline:
                 and res.get("etat") in ("inscriptions_ouvertes", "en_cours")):
             self.set_mode("direct", f"jeu en direct : {res.get('nom_du_jeu') or 'jeu'}")
         elif res.get("etat") == "termine" and self.mode == "direct":
-            self.set_mode("surveillance", "jeu terminé")
+            if self.participating:
+                # L'IA locale peut se tromper : on laisse 2 min de marge avant de couper l'IA cloud.
+                left = (self.participation_until - time.time()) / 60
+                if left > 2:
+                    self.set_participation(True, "jeu terminé : arrêt dans 2 min", minutes=2)
+            else:
+                self.set_mode("surveillance", "jeu terminé")
 
     def _alert(self, g: dict) -> None:
         labels = {"annonce": "Jeu bientôt", "inscriptions_ouvertes": "APPELS OUVERTS", "en_cours": "Jeu en cours"}

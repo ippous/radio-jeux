@@ -14,7 +14,13 @@
   nav button, .tab { background:var(--panel); border:1px solid var(--line); color:var(--txt); border-radius:999px; padding:5px 12px; cursor:pointer; font:inherit; }
   nav button.on, .tab.on { border-color:var(--accent); background:#1b2540; }
   .tab .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--mute); margin-right:6px; }
-  .tab.live .dot { background:var(--live); animation:pulse 1s infinite; }
+  .tab.live .dot { background:var(--warn); }
+  .tab.part .dot { background:var(--live); animation:pulse 1s infinite; }
+  .tab.part { border-color:var(--live); }
+  #partBox { border:2px solid #333845; border-radius:10px; padding:10px 12px; margin-bottom:10px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  #partBox.on { border-color:var(--live); background:#2a1416; }
+  #partBox .big { font-size:16px; font-weight:700; }
+  #partLeft { font-variant-numeric:tabular-nums; }
   @keyframes pulse { 50% { opacity:.3; } }
   #tabs { display:flex; gap:6px; flex-wrap:wrap; }
   #conn { margin-left:auto; font-size:12px; color:var(--mute); }
@@ -79,6 +85,12 @@
           <button class="btn" id="modeBtn"></button>
           <span class="muted" id="song"></span>
           <span class="muted" id="sstatus"></span>
+        </div>
+        <div id="partBox">
+          <span class="big" id="partTxt"></span>
+          <span class="muted" id="partLeft"></span>
+          <button class="btn" id="partBtn"></button>
+          <button class="btn grey" id="partMore" hidden>+15 min</button>
         </div>
         <div id="answersBox" hidden><h2>Réponses proposées</h2><div id="answers"></div></div>
         <h2>Transcription <span id="modeLbl"></span></h2>
@@ -219,6 +231,7 @@ function handle(ev) {
     case 'song': if (!s) return; s.song = ev.title; if (s.id === current) { $('song').textContent = '♪ ' + ev.title; addSong(ev.t, ev.title); } break;
     case 'status': if (s) { s.status = ev.status; if (s.id === current) $('sstatus').textContent = ev.status; } break;
     case 'mode': if (s) { s.mode = ev.mode; renderTabs(); if (s.id === current) renderStation(); } break;
+    case 'participation': if (s) { s.participation_until = ev.on ? ev.until : null; renderTabs(); if (s.id === current) renderPart(); } break;
     case 'analysis': if (s && ev.result.jeu_detecte) { s.game = ev.result; if (s.id === current) renderGame(); } break;
     case 'alert': alerts.push(ev); renderAlerts(); raise(ev); break;
     case 'answer_start': if (s && s.id === current) startAnswer(ev.id); break;
@@ -253,7 +266,7 @@ function renderTabs() {
   $('tabs').innerHTML = '';
   Object.values(S).forEach(s => {
     const b = document.createElement('button');
-    b.className = 'tab' + (s.id === current ? ' on' : '') + (s.mode === 'direct' ? ' live' : '');
+    b.className = 'tab' + (s.id === current ? ' on' : '') + (s.mode === 'direct' ? ' live' : '') + (partOn(s) ? ' part' : '');
     b.innerHTML = `<span class="dot"></span>${esc(s.name)}`;
     b.onclick = () => { current = s.id; location.hash = s.id; renderAll(); };
     $('tabs').appendChild(b);
@@ -269,15 +282,39 @@ function renderStation() {
   $('sname').textContent = s.name;
   $('song').textContent = s.song ? '♪ ' + s.song : '';
   $('sstatus').textContent = s.status || '';
-  $('modeLbl').textContent = live ? '· EN DIRECT (réponses IA actives)' : '· surveillance (IA locale)';
+  $('modeLbl').textContent = live ? '· direct (IA locale)' : '· surveillance (IA locale)';
   const btn = $('modeBtn');
   btn.textContent = live ? 'Arrêter le mode direct' : 'Passer en mode direct';
   btn.className = 'btn' + (live ? ' red' : '');
   btn.onclick = () => api(`api/stations/${s.id}/mode/${live ? 'surveillance' : 'direct'}`, {method: 'POST'});
-  $('answersBox').hidden = !live && !$('answers').children.length;
+  renderPart();
   $('transcript').innerHTML = ''; s.lines.forEach(l => addLine(l.t, l.text));
   renderGame(); renderGames();
 }
+// ---------- mode participation : seul moment où l'IA cloud est appelée ----------
+const partOn = s => s && s.participation_until && s.participation_until * 1000 > Date.now();
+function renderPart() {
+  const s = S[current]; if (!s) return;
+  const on = partOn(s);
+  $('partBox').classList.toggle('on', on);
+  $('partTxt').textContent = on ? '🔴 Mode participation : IA cloud active' : 'IA cloud coupée (tout est local)';
+  $('partBtn').textContent = on ? 'Arrêter' : 'Je participe à un jeu';
+  $('partBtn').className = 'btn' + (on ? ' red' : '');
+  $('partBtn').onclick = () => api(`api/stations/${s.id}/participation/${on ? 'off' : 'on'}`, {method: 'POST'}).catch(e => alert(e.message));
+  $('partMore').hidden = !on;
+  $('partMore').onclick = () => api(`api/stations/${s.id}/participation/on`, {method: 'POST'});
+  $('answersBox').hidden = !on && !$('answers').children.length;
+  tickPart();
+}
+function tickPart() {
+  const s = S[current];
+  if (!partOn(s)) { $('partLeft').textContent = s && s.mode === 'direct'
+      ? 'Les réponses aux questions ne sont proposées qu\'en mode participation.' : ''; return; }
+  const left = Math.max(0, Math.round(s.participation_until - Date.now() / 1000));
+  $('partLeft').textContent = `arrêt automatique dans ${Math.floor(left / 60)} min ${String(left % 60).padStart(2, '0')}`;
+}
+setInterval(() => { const s = S[current]; if (s && s.participation_until && !partOn(s)) { s.participation_until = null; renderTabs(); renderPart(); } else tickPart(); }, 1000);
+
 function gameHtml(g) {
   const row = (k, v) => v && (Array.isArray(v) ? v.length : true) ? `<div><span class="k">${k} :</span> ${esc(Array.isArray(v) ? v.join(', ') : v)}</div>` : '';
   return `<div class="game"><strong>${esc(g.nom_du_jeu || 'Jeu')}</strong> <span class="k">(${esc(g.type)}${g.etat ? ', ' + esc(g.etat) : ''})</span>
@@ -304,7 +341,7 @@ function renderAll() { renderTabs(); renderStation(); renderAlerts(); }
 // ---------- vue Radios ----------
 function renderMine() {
   const rows = Object.values(S).map(s => `<tr><td><strong>${esc(s.name)}</strong><div class="muted" style="font-size:12px;word-break:break-all">${esc(s.url || '')}</div></td>
-    <td>${esc(s.status)}</td><td>${s.mode === 'direct' ? '🔴 direct' : 'surveillance'}</td>
+    <td>${esc(s.status)}</td><td>${partOn(s) ? '🔴 participation (IA cloud)' : s.mode === 'direct' ? 'direct (local)' : 'surveillance'}</td>
     <td><button class="btn grey" onclick="removeStation('${esc(s.id)}')">Retirer</button></td></tr>`);
   $('mine').innerHTML = rows.join('') || '<tr><td class="empty">Aucune radio écoutée.</td></tr>';
 }
@@ -381,6 +418,7 @@ function histItem(r) {
 <span class="k">Règles :</span> ${esc(g.regles)}  <span class="k">Participer :</span> ${esc(g.comment_participer)}  <span class="k">Quand :</span> ${esc(g.quand)}${g.sujets_recherches && g.sujets_recherches.length ? `  <span class="k">À trouver :</span> ${esc(g.sujets_recherches.join(', '))}` : ''}</div>`; }
     case 'alert': return `<div class="h-item al">${t}<strong>Alerte : ${esc(r.title)}</strong>\n${esc(r.body)}</div>`;
     case 'mode': return `<div class="h-item">${t}<em>Mode ${esc(r.mode)} (${esc(r.reason)})</em></div>`;
+    case 'participation': return `<div class="h-item">${t}<em>Mode participation ${r.on ? 'activé' : 'coupé'}${r.reason ? ' (' + esc(r.reason) + ')' : ''}</em></div>`;
     case 'answer_end': return `<div class="h-item ia">${t}${esc(r.text)}</div>`;
     case 'answer_error': return `<div class="h-item al">${t}Erreur IA : ${esc(r.error)}</div>`;
     default: return '';
