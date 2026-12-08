@@ -111,6 +111,21 @@ assert all(i["kind"] != "transcription" for i in dets) and dets
 txt = requests.get(f"{B}/api/history/test/{d}/export", auth=auth).text
 print(txt[:600])
 assert requests.get(f"{B}/api/history/..%2F..%2Fetc/{d}", auth=auth).json() in ([], {"detail": "Not Found"})
+# Écoute dans le navigateur : relais direct (audio/mpeg) puis réencodage ffmpeg (type inconnu)
+assert requests.get(B + "/api/stations/test/listen").status_code == 401
+assert requests.get(B + "/api/stations/nope/listen", auth=auth).status_code == 404
+with requests.get(B + "/api/stations/test/listen", auth=auth, stream=True, timeout=10) as r:
+    head = r.raw.read(20000)
+    print("écoute :", r.status_code, r.headers["content-type"], len(head))
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg" and len(head) == 20000
+    assert b"StreamTitle" not in head, "métadonnées ICY mêlées au son"
+r = requests.post(B + "/api/stations", auth=auth, json={"name": "Brut", "url": "http://127.0.0.1:18765/raw"}); assert r.status_code == 200
+with requests.get(B + "/api/stations/brut/listen", auth=auth, stream=True, timeout=15) as r:
+    head = r.raw.read(4000)
+    print("écoute réencodée :", r.status_code, r.headers["content-type"], len(head), head[:3])
+    assert r.status_code == 200 and len(head) == 4000 and (head[:3] == b"ID3" or head[0] == 0xFF)
+time.sleep(1); assert A.listeners == 0, A.listeners
+requests.delete(B + "/api/stations/brut", auth=auth)
 srv.should_exit = True
 ok = not (need - set(seen)) and st["alerts"] and st["stations"][0]["mode"] == "surveillance"
 print("RÉSULTAT :", "OK" if ok else "ÉCHEC")

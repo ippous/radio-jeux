@@ -83,6 +83,9 @@
         <div class="bar">
           <strong id="sname"></strong>
           <button class="btn" id="modeBtn"></button>
+          <button class="btn grey" id="listenBtn" title="Écouter le flux de cette radio dans le navigateur (coupé par défaut)">🔈 Écouter</button>
+          <input type="range" id="vol" min="0" max="1" step="0.05" value="0.8" hidden title="Volume" style="width:90px">
+          <audio id="player" preload="none"></audio>
           <span class="muted" id="song"></span>
           <span class="muted" id="sstatus"></span>
         </div>
@@ -287,10 +290,33 @@ function renderStation() {
   btn.textContent = live ? 'Arrêter le mode direct' : 'Passer en mode direct';
   btn.className = 'btn' + (live ? ' red' : '');
   btn.onclick = () => api(`api/stations/${s.id}/mode/${live ? 'surveillance' : 'direct'}`, {method: 'POST'});
-  renderPart();
+  renderPart(); renderListen();
   $('transcript').innerHTML = ''; s.lines.forEach(l => addLine(l.t, l.text));
   renderGame(); renderGames();
 }
+// ---------- écoute : coupée par défaut, uniquement sur action de l'utilisateur ----------
+let listening = null;  // id de la radio écoutée
+function listenTo(id) {
+  const a = $('player');
+  if (!id) { a.pause(); a.removeAttribute('src'); a.load(); listening = null; renderListen(); return; }
+  listening = id; a.volume = +$('vol').value;
+  a.src = `api/stations/${encodeURIComponent(id)}/listen?t=${Date.now()}`;
+  a.play().catch(e => { listening = null; renderListen(); alert('Lecture impossible : ' + e.message); });
+  renderListen();
+}
+function renderListen() {
+  if (listening && !S[listening]) return listenTo(null);  // radio retirée
+  const s = S[current], b = $('listenBtn');
+  b.hidden = !s; $('vol').hidden = !listening;
+  if (!s) return;
+  const on = listening === s.id;
+  b.textContent = on ? '🔊 Couper le son' : listening ? `🔈 Écouter (au lieu de ${S[listening] ? S[listening].name : '…'})` : '🔈 Écouter';
+  b.className = 'btn ' + (on ? 'red' : 'grey');
+  b.onclick = () => listenTo(on ? null : s.id);
+}
+$('vol').oninput = e => { $('player').volume = +e.target.value; };
+$('player').onerror = () => { if (listening) { const n = S[listening] ? S[listening].name : ''; listening = null; renderListen(); alert(`Flux de ${n} illisible ou interrompu.`); } };
+
 // ---------- mode participation : seul moment où l'IA cloud est appelée ----------
 const partOn = s => s && s.participation_until && s.participation_until * 1000 > Date.now();
 function renderPart() {
