@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from . import history
 from .analyzer import GameAnalyzer
 from .notifier import Notifier
+from .songs import AudD
 from .pipeline import StationPipeline, _load_json, _save_json
 from .stream import UA, ffmpeg_path, probe_stream, search_stations
 from .transcriber import Transcriber
@@ -76,6 +77,7 @@ class Ctx:
     analyzer: GameAnalyzer
     notifier: Notifier
     stt_pool: ThreadPoolExecutor
+    audd: AudD
 
 
 ctx = Ctx()
@@ -91,7 +93,8 @@ def persist_stations() -> None:
 
 
 async def start_station(st: dict) -> StationPipeline:
-    p = StationPipeline(st, ctx.cfg, ctx.transcriber, ctx.analyzer, ctx.notifier, hub.emit, hub.loop, ctx.stt_pool)
+    p = StationPipeline(st, ctx.cfg, ctx.transcriber, ctx.analyzer, ctx.notifier, hub.emit, hub.loop, ctx.stt_pool,
+                        ctx.audd)
     pipelines[p.id] = p
     names = _load_json(NAMES_FILE, {})
     if names.get(p.id) != p.name:
@@ -119,6 +122,9 @@ async def lifespan(_app: FastAPI):
     ctx.analyzer = GameAnalyzer(os.getenv("OLLAMA_HOST", cfg["ollama"]["host"]), cfg["ollama"]["model"])
     asyncio.get_running_loop().run_in_executor(None, ctx.analyzer.ensure_model)
     notifier = ctx.notifier = Notifier(cfg.get("notifications") if isinstance(cfg.get("notifications"), dict) else {})
+    ctx.audd = AudD(cfg.get("songs") or {})
+    if not ctx.audd.enabled:
+        log.info("AUDD_API_TOKEN vide : seuls les titres envoyés en clair par les radios seront affichés.")
     ctx.stt_pool = ThreadPoolExecutor(max_workers=int(os.getenv("STT_WORKERS", "1")))
     for st in saved_stations():
         await start_station(st)

@@ -43,6 +43,7 @@
   .line { padding:3px 0; border-bottom:1px solid #1e222a; }
   time { color:var(--mute); font-size:12px; margin-right:6px; font-variant-numeric:tabular-nums; }
   .song-line { color:var(--accent); font-size:13px; }
+  .song-line a { color:inherit; }
   .game { border-left:3px solid var(--warn); padding:6px 10px; margin-bottom:8px; }
   .k { color:var(--mute); }
   .alert { border-left:3px solid var(--warn); padding:6px 10px; margin-bottom:8px; white-space:pre-wrap; }
@@ -231,7 +232,8 @@ function handle(ev) {
     case 'stations': boot(); break;
     case 'transcript': if (!s) return; s.lines.push({t: ev.t, text: ev.text}); if (s.lines.length > 300) s.lines.shift();
       if (s.id === current) addLine(ev.t, ev.text); break;
-    case 'song': if (!s) return; s.song = ev.title; if (s.id === current) { $('song').textContent = '♪ ' + ev.title; addSong(ev.t, ev.title); } break;
+    case 'song': if (!s) return; s.song = ev.title; if (s.id === current) { $('song').textContent = '♪ ' + ev.title; addSong(ev.t, ev.title, ev.link); } break;
+    case 'song_end': if (!s) return; s.song = ''; if (s.id === current) $('song').textContent = ''; break;
     case 'status': if (s) { s.status = ev.status; if (s.id === current) $('sstatus').textContent = ev.status; } break;
     case 'mode': if (s) { s.mode = ev.mode; renderTabs(); if (s.id === current) renderStation(); } break;
     case 'participation': if (s) { s.participation_until = ev.on ? ev.until : null; renderTabs(); if (s.id === current) renderPart(); } break;
@@ -261,9 +263,10 @@ function addLine(t, text) {
   d.innerHTML = `<time>${hm(t)}</time>${esc(text)}`; box.appendChild(d);
   if (stick) box.scrollTop = box.scrollHeight;
 }
-function addSong(t, title) {
+function addSong(t, title, link) {
   const d = document.createElement('div'); d.className = 'line song-line';
-  d.innerHTML = `<time>${hm(t)}</time>♪ ${esc(title)}`; $('transcript').appendChild(d);
+  const name = link && /^https:\/\//.test(link) ? `<a href="${esc(link)}" target="_blank" rel="noopener">${esc(title)}</a>` : esc(title);
+  d.innerHTML = `<time>${hm(t)}</time>♪ ${name}`; $('transcript').appendChild(d);
 }
 function renderTabs() {
   $('tabs').innerHTML = '';

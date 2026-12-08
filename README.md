@@ -79,17 +79,30 @@ Au premier lancement, Whisper (~500 Mo pour `small`) et le modèle Ollama (~2 Go
 
 **Ressources** : comptez ~1 cœur par radio surveillée pour Whisper `small`, plus 4 Go de RAM pour Ollama `qwen2.5:3b`. Un VPS 4 cœurs / 8 Go tient 1 à 2 radios.
 
+## Reconnaître les chansons
+
+Pendant une chanson, seul le titre compte : l'outil le reconnaît et coupe Whisper et l'IA locale le temps du morceau (gros gain de CPU).
+
+1. Si la radio envoie « Artiste - Titre » dans son flux (métadonnées ICY), il est utilisé tel quel (gratuit). Whisper continue alors, car certaines radios laissent ce titre affiché pendant la parole.
+2. Sinon, un extrait de 12 s est envoyé à [AudD](https://audd.io) (empreinte audio, comme Shazam) : `AUDD_API_TOKEN` dans `.env`. NRJ n'envoie qu'un code par morceau (« 4151 - 4151 ») : il sert de signal « nouveau morceau », et chaque code reconnu est mémorisé (`data/codes_titres/`), donc un titre ne coûte qu'une requête, la première fois qu'il passe.
+3. Jeux musicaux : quand un titre ou un artiste guetté (« sujets recherchés » d'un jeu musical) passe, une alerte part avec les boutons Appeler / SMS.
+
+Plafond : `songs.max_requests_per_day` (300 par défaut, toutes radios confondues).
+
 ## Outils de test
 
 ```bash
 docker compose exec radiojeux python -m radiojeux.check          # les flux répondent-ils ?
 docker compose exec radiojeux python -m radiojeux.try_live "Quelle est la capitale de l'Australie ?"
 python tests/fake_icy_server.py test.mp3 18765 & python tests/smoke_app.py   # test sans modèles
+python tests/test_songs.py                                                      # reconnaissance des chansons
 ```
 
 ## Coûts
 
 La surveillance est gratuite (tout est local). Seul le mode participation appelle Claude, à chaque tranche de 3 s tant qu'il est actif : quelques centimes par jeu. Il ne s'active jamais tout seul et se coupe à l'échéance.
+
+AudD : 300 requêtes offertes, puis 5 $ par mois pour 1 000 requêtes (5 $ les 1 000 suivantes). Pour NRJ, environ 15 morceaux par heure au début, puis de moins en moins grâce à la mémoire des codes (la playlist tourne).
 
 ## À savoir
 
