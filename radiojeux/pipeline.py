@@ -16,6 +16,7 @@ import numpy as np
 from .analyzer import GameAnalyzer
 from .live_ai import LiveAnswerer
 from .notifier import Notifier, game_actions
+from .songs import AudD, SongTracker, label, song_matches
 from .stream import Chunker, StationStream, resolve_station_url
 from .transcriber import Transcriber
 
@@ -27,7 +28,7 @@ DATA = Path("data")
 class StationPipeline:
     def __init__(self, station: dict, cfg: dict, transcriber: Transcriber, analyzer: GameAnalyzer,
                  notifier: Notifier, emit: Callable[[dict], None], loop: asyncio.AbstractEventLoop,
-                 stt_pool: ThreadPoolExecutor):
+                 stt_pool: ThreadPoolExecutor, audd: AudD | None = None):
         self.id = station["id"]
         self.name = station["name"]
         self.url = station.get("url")
@@ -45,6 +46,10 @@ class StationPipeline:
         self._participation_timer: threading.Timer | None = None
         self.lines: deque[tuple[float, str]] = deque(maxlen=2000)
         self.songs: deque[str] = deque(maxlen=30)
+        scfg = self.songs_cfg = cfg.get("songs") or {}
+        self.tracker = SongTracker(self.id, scfg, audd or AudD(scfg), self._on_song)
+        self._song_alerts: set[tuple[str, str]] = set()
+        self._analyzed_upto = 0.0
         self.last_game: dict | None = None
         self.status = "démarrage"
         self.stream: StationStream | None = None
@@ -74,6 +79,7 @@ class StationPipeline:
         self.set_participation(False, "radio arrêtée")
         for t in self._reminders.values():
             t.cancel()
+        self.tracker.stop()
         if self.stream:
             self.stream.stop()
 
@@ -122,7 +128,7 @@ class StationPipeline:
         return {
             "id": self.id, "name": self.name, "url": self.url, "mode": self.mode,
             "participation_until": self.participation_until if self.participating else None, "status": self.status,
-            "song": self.songs[-1] if self.songs else "",
+            "song": label(self.tracker.current) if self.tracker.music_playing else "",
             "lines": [{"t": t, "text": x} for t, x in list(self.lines)[-60:]],
             "game": self.last_game,
             "games": list(self.games.values()),
@@ -132,14 +138,54 @@ class StationPipeline:
     def _on_audio(self, pcm: np.ndarray) -> None:
         if self.status != "écoute":
             self._set_status("écoute")
+        self.tracker.feed(pcm)
         self.chunker.feed(pcm)
 
-    def _on_title(self, title: str) -> None:
-        self.songs.append(title)
-        self.emit({"type": "song", "station": self.id, "title": title, "t": time.time()})
-        self._log("titres", {"t": time.time(), "title": title})
+    def _on_title(self, raw: str) -> None:
+        # Titre brut du flux : parfois « Artiste - Titre », parfois un code interne (NRJ).
+        log.debug("%s : titre du flux %r", self.id, raw)
+        self.tracker.on_icy_title(raw)
+
+    def _on_song(self, song: dict | None) -> None:
+        if not song:
+            self.emit({"type": "song_end", "station": self.id, "t": time.time()})
+            return
+        name = label(song)
+        self.songs.append(name)
+        ev = {"type": "song", "station": self.id, "title": name, "artist": song.get("artist", ""),
+              "song_title": song.get("title", ""), "link": song.get("link", ""),
+              "source": song.get("source", ""), "t": time.time()}
+        self.emit(ev)
+        self._log("titres", {k: v for k, v in ev.items() if k not in ("type", "station")})
+        self._check_music_games(song)
+
+    def _check_music_games(self, song: dict) -> None:
+        """Jeux musicaux : alerte quand le titre ou l'artiste guetté passe à l'antenne."""
+        games = list(self.games.values())
+        if self.last_game and self.last_game.get("type") == "musical":
+            games.append(self.last_game)
+        for g in games:
+            if g.get("type") != "musical":
+                continue
+            for subject in g.get("sujets_recherches") or []:
+                key = ((g.get("nom_du_jeu") or "").lower(), label(song).lower())
+                if key in self._song_alerts or not song_matches(song, subject):
+                    continue
+                self._song_alerts.add(key)
+                name = g.get("nom_du_jeu") or "jeu musical"
+                title = f"{self.name} · ♪ {label(song)} passe maintenant !"
+                body = f"Jeu « {name} » : « {subject} » est à l'antenne."
+                if g.get("comment_participer"):
+                    body += f"\nParticiper : {g['comment_participer']}"
+                self._send_alert(title, body, True, g)
 
     def _on_chunk(self, audio: np.ndarray, start: float) -> None:
+        # Pendant une chanson reconnue, pas de transcription : le titre suffit, et Whisper
+        # consomme beaucoup de CPU pour rien.
+        cur = self.tracker.current
+        if (self.songs_cfg.get("skip_transcription_during_music", True) and self.tracker.can_skip_speech
+                and cur and cur["t"] <= start):
+            return
         # La transcription tourne dans un pool pour ne pas bloquer la lecture du flux.
         self.stt_pool.submit(self._transcribe, audio, start)
 
@@ -174,6 +220,12 @@ class StationPipeline:
             transcript = self._window(ocfg["window_seconds"])
             if len(transcript) < 80:
                 continue
+            # Rien de neuf à l'antenne depuis la dernière analyse (chanson en cours) : on n'appelle
+            # pas l'IA locale, qui coûte cher en CPU.
+            newest = self.lines[-1][0] if self.lines else 0
+            if newest <= self._analyzed_upto:
+                continue
+            self._analyzed_upto = newest
             res = self.analyzer.analyze(self.name, transcript, list(self.songs), list(self.games.values()))
             if res:
                 self._handle_analysis(res)
@@ -259,7 +311,7 @@ class StationPipeline:
             return
         k = name.lower()
         old = self.games.get(k, {"nom_du_jeu": name, "vu": []})
-        for f in ("type", "regles", "comment_participer", "gain"):
+        for f in ("type", "regles", "comment_participer", "gain", "telephone", "sms_numero", "sms_mot_cle"):
             if g.get(f) and len(g[f]) >= len(old.get(f, "")):
                 old[f] = g[f]
         old["sujets_recherches"] = sorted(set(old.get("sujets_recherches", [])) | set(g.get("sujets_recherches", [])))

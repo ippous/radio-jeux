@@ -21,6 +21,7 @@ services:
       APP_PASSWORD: ${APP_PASSWORD:?APP_PASSWORD manquant}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       NTFY_URL: ${NTFY_URL:-}
+      AUDD_API_TOKEN: ${AUDD_API_TOKEN:-}
       STT_WORKERS: ${STT_WORKERS:-1}
     volumes:
       - data:/app/data

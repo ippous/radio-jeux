@@ -56,6 +56,17 @@ live_ai:
   window_seconds: 90      # contexte envoyé à l'IA à chaque nouveau morceau
   participation_minutes: 15   # durée max d'un mode participation (bouton « +15 min » pour prolonger)
 
+# Reconnaissance des chansons (façon Shazam). Pendant une chanson reconnue, ni Whisper ni l'IA
+# locale ne tournent : le titre suffit. Sources : titre envoyé par la radio dans son flux s'il est
+# lisible, sinon empreinte audio AudD (clé AUDD_API_TOKEN dans .env ; https://dashboard.audd.io).
+# NRJ n'envoie qu'un code par morceau : chaque code reconnu est mémorisé, il ne coûte qu'une fois.
+songs:
+  skip_transcription_during_music: true
+  max_requests_per_day: 300   # plafond AudD, toutes radios confondues
+  clip_seconds: 12            # durée de l'extrait envoyé
+  delay_after_change_seconds: 20   # attendre la fin de l'intro / du jingle avant d'écouter
+  poll_seconds: 120           # radios sans aucun titre dans le flux : un essai toutes les 2 min hors chanson
+
 # Bascule automatique en mode direct (transcription rapide, 100 % locale) quand un jeu d'audience
 # démarre. N'active jamais l'IA cloud.
 auto_live: true
