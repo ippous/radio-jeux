@@ -106,6 +106,8 @@ class StationStream:
         self.on_raw = on_raw or (lambda b, c: None)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._proc: subprocess.Popen | None = None
+        self._resp = None
         self._last_title = ""
 
     def start(self) -> None:
@@ -113,7 +115,19 @@ class StationStream:
         self._thread.start()
 
     def stop(self) -> None:
+        """Arrêt immédiat : coupe la connexion au flux et ffmpeg sans attendre la prochaine lecture."""
         self._stop.set()
+        proc, resp = self._proc, self._resp
+        if proc:
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+        if resp is not None:
+            try:
+                resp.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     # --- boucle principale -------------------------------------------------
     def _run(self) -> None:
@@ -126,6 +140,8 @@ class StationStream:
                     self._run_icy()
                 backoff = 2
             except Exception as e:  # noqa: BLE001
+                if self._stop.is_set():
+                    break
                 log.warning("flux %s interrompu : %s (nouvel essai dans %ss)", self.url, e, backoff)
             if self._stop.wait(backoff):
                 break
@@ -133,12 +149,15 @@ class StationStream:
 
     def _spawn_ffmpeg(self, input_arg: str) -> subprocess.Popen:
         # -vn / sortie en pipe : rien n'est jamais envoyé vers la carte son.
-        return subprocess.Popen(
+        proc = self._proc = subprocess.Popen(
             [ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-i", input_arg,
              "-vn", "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "s16le", "pipe:1"],
             stdin=subprocess.PIPE if input_arg == "pipe:0" else subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
         )
+        if self._stop.is_set():  # arrêt demandé pendant le lancement
+            proc.kill()
+        return proc
 
     def _pump_pcm(self, proc: subprocess.Popen) -> None:
         block = SAMPLE_RATE  # 0,5 s en int16 = 16000 octets
@@ -159,6 +178,9 @@ class StationStream:
     def _run_icy(self) -> None:
         with requests.get(self.url, stream=True, timeout=15,
                           headers={"Icy-MetaData": "1", "User-Agent": UA}) as r:
+            self._resp = r
+            if self._stop.is_set():
+                return
             r.raise_for_status()
             metaint = int(r.headers.get("icy-metaint", 0) or 0)
             ctype = r.headers.get("content-type", "audio/mpeg").split(";")[0].strip()
