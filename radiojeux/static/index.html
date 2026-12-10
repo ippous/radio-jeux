@@ -8,6 +8,7 @@
   :root { --bg:#0f1115; --panel:#181b22; --line:#262a33; --txt:#e8e9ec; --mute:#8b90a0;
           --accent:#4f8cff; --live:#ff4d5e; --ok:#35c46a; --warn:#f2b233; }
   * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
   body { margin:0; font:15px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--txt); }
   header { display:flex; gap:8px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:3; flex-wrap:wrap; }
   header h1 { font-size:16px; margin:0 8px 0 0; }
@@ -17,6 +18,9 @@
   .tab.live .dot { background:var(--warn); }
   .tab.part .dot { background:var(--live); animation:pulse 1s infinite; }
   .tab.part { border-color:var(--live); }
+  .tab.off { opacity:.55; text-decoration:line-through; }
+  #stoppedBox .big { font-size:16px; font-weight:700; }
+  #stoppedBox { border:2px dashed #333845; border-radius:10px; padding:10px 12px; margin-bottom:10px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
   #partBox { border:2px solid #333845; border-radius:10px; padding:10px 12px; margin-bottom:10px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
   #partBox.on { border-color:var(--live); background:#2a1416; }
   #partBox .big { font-size:16px; font-weight:700; }
@@ -84,11 +88,16 @@
         <div class="bar">
           <strong id="sname"></strong>
           <button class="btn" id="modeBtn"></button>
+          <button class="btn grey" id="runBtn" title="Arrêter ou relancer tout le traitement de cette radio (flux, transcription, analyse)"></button>
           <button class="btn grey" id="listenBtn" title="Écouter le flux de cette radio dans le navigateur (coupé par défaut)">🔈 Écouter</button>
           <input type="range" id="vol" min="0" max="1" step="0.05" value="0.8" hidden title="Volume" style="width:90px">
           <audio id="player" preload="none"></audio>
           <span class="muted" id="song"></span>
           <span class="muted" id="sstatus"></span>
+        </div>
+        <div id="stoppedBox" hidden>
+          <span class="big">⏹ Traitement arrêté</span>
+          <span class="muted">Rien n'est écouté, transcrit ni analysé pour cette radio.</span>
         </div>
         <div id="partBox">
           <span class="big" id="partTxt"></span>
@@ -214,6 +223,7 @@ async function boot() {
   alerts = st.alerts || [];
   if (!S[current]) current = st.stations[0] && st.stations[0].id;
   renderAll();
+  if (!$('v-radios').hidden) renderMine();
   connect(st.ws_token);
 }
 let ws = null;
@@ -272,7 +282,7 @@ function renderTabs() {
   $('tabs').innerHTML = '';
   Object.values(S).forEach(s => {
     const b = document.createElement('button');
-    b.className = 'tab' + (s.id === current ? ' on' : '') + (s.mode === 'direct' ? ' live' : '') + (partOn(s) ? ' part' : '');
+    b.className = 'tab' + (s.id === current ? ' on' : '') + (s.mode === 'direct' ? ' live' : '') + (partOn(s) ? ' part' : '') + (s.stopped ? ' off' : '');
     b.innerHTML = `<span class="dot"></span>${esc(s.name)}`;
     b.onclick = () => { current = s.id; location.hash = s.id; renderAll(); };
     $('tabs').appendChild(b);
@@ -281,8 +291,12 @@ function renderTabs() {
 }
 function renderStation() {
   const s = S[current];
-  if (!s) { $('sname').textContent = ''; $('modeBtn').hidden = true; $('transcript').innerHTML = ''; return; }
-  $('modeBtn').hidden = false;
+  if (!s) { $('sname').textContent = ''; $('modeBtn').hidden = true; $('runBtn').hidden = true; $('stoppedBox').hidden = true; $('transcript').innerHTML = ''; return; }
+  $('modeBtn').hidden = !!s.stopped; $('runBtn').hidden = false;
+  $('stoppedBox').hidden = !s.stopped; $('partBox').hidden = !!s.stopped;
+  $('runBtn').textContent = s.stopped ? '▶ Relancer' : '⏹ Stop';
+  $('runBtn').className = 'btn ' + (s.stopped ? '' : 'grey'); $('runBtn').disabled = false;
+  $('runBtn').onclick = () => setRunning(s.id, !!s.stopped, $('runBtn'));
   const live = s.mode === 'direct';
   document.body.classList.toggle('direct', live);
   $('sname').textContent = s.name;
@@ -370,9 +384,18 @@ function renderAll() { renderTabs(); renderStation(); renderAlerts(); }
 // ---------- vue Radios ----------
 function renderMine() {
   const rows = Object.values(S).map(s => `<tr><td><strong>${esc(s.name)}</strong><div class="muted" style="font-size:12px;word-break:break-all">${esc(s.url || '')}</div></td>
-    <td>${esc(s.status)}</td><td>${partOn(s) ? '🔴 participation (IA cloud)' : s.mode === 'direct' ? 'direct (local)' : 'surveillance'}</td>
-    <td><button class="btn grey" onclick="removeStation('${esc(s.id)}')">Retirer</button></td></tr>`);
+    <td>${esc(s.status)}</td><td>${s.stopped ? '—' : partOn(s) ? '🔴 participation (IA cloud)' : s.mode === 'direct' ? 'direct (local)' : 'surveillance'}</td>
+    <td style="white-space:nowrap"><button class="btn ${s.stopped ? '' : 'grey'}" onclick="setRunning('${esc(s.id)}', ${!!s.stopped}, this)">${s.stopped ? '▶ Relancer' : '⏹ Stop'}</button>
+      <button class="btn grey" onclick="removeStation('${esc(s.id)}')">Retirer</button></td></tr>`);
   $('mine').innerHTML = rows.join('') || '<tr><td class="empty">Aucune radio écoutée.</td></tr>';
+}
+async function setRunning(id, run, btn) {
+  const s = S[id]; if (!s) return;
+  if (!run && !confirm(`Arrêter le traitement de ${s.name} ? (la radio reste dans la liste, tu pourras la relancer)`)) return;
+  if (btn) { btn.disabled = true; btn.textContent = run ? 'Relance…' : 'Arrêt…'; }
+  try { await api(`api/stations/${id}/${run ? 'start' : 'stop'}`, {method: 'POST'}); }
+  catch (e) { alert(e.message); }
+  await boot(); if (!$('v-radios').hidden) renderMine();
 }
 async function removeStation(id) {
   if (!confirm(`Arrêter d'écouter ${S[id].name} ? (l'historique est conservé)`)) return;
@@ -447,6 +470,7 @@ function histItem(r) {
 <span class="k">Règles :</span> ${esc(g.regles)}  <span class="k">Participer :</span> ${esc(g.comment_participer)}  <span class="k">Quand :</span> ${esc(g.quand)}${g.sujets_recherches && g.sujets_recherches.length ? `  <span class="k">À trouver :</span> ${esc(g.sujets_recherches.join(', '))}` : ''}</div>`; }
     case 'alert': return `<div class="h-item al">${t}<strong>Alerte : ${esc(r.title)}</strong>\n${esc(r.body)}</div>`;
     case 'mode': return `<div class="h-item">${t}<em>Mode ${esc(r.mode)} (${esc(r.reason)})</em></div>`;
+    case 'traitement': return `<div class="h-item">${t}<em>Traitement ${r.on ? 'relancé' : 'arrêté'}${r.reason ? ' (' + esc(r.reason) + ')' : ''}</em></div>`;
     case 'participation': return `<div class="h-item">${t}<em>Mode participation ${r.on ? 'activé' : 'coupé'}${r.reason ? ' (' + esc(r.reason) + ')' : ''}</em></div>`;
     case 'answer_end': return `<div class="h-item ia">${t}${esc(r.text)}</div>`;
     case 'answer_error': return `<div class="h-item al">${t}Erreur IA : ${esc(r.error)}</div>`;

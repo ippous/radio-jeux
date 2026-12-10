@@ -74,14 +74,34 @@ class StationPipeline:
         threading.Thread(target=self._analysis_loop, daemon=True, name=f"analyse:{self.id}").start()
         self._set_status("écoute")
 
-    def stop(self) -> None:
+    @property
+    def stopped(self) -> bool:
+        return self._stop.is_set()
+
+    def stop(self, reason: str = "") -> None:
+        """Arrête tout le traitement de cette radio : flux, reconnaissance des chansons,
+        transcription, analyse locale, IA cloud et rappels. L'objet n'est pas réutilisable :
+        pour relancer la radio, on en crée un nouveau."""
+        if self._stop.is_set():
+            return
         self._stop.set()
         self.set_participation(False, "radio arrêtée")
         for t in self._reminders.values():
             t.cancel()
+        self._reminders.clear()
         self.tracker.stop()
         if self.stream:
             self.stream.stop()
+        self._set_status("arrêtée")
+        if reason:
+            ev = {"type": "traitement", "station": self.id, "on": False, "reason": reason, "t": time.time()}
+            self.emit(ev)
+            self._log("evenements", ev)
+
+    def mark_stopped(self) -> None:
+        """Radio enregistrée comme arrêtée : on la garde dans la liste sans rien lancer."""
+        self._stop.set()
+        self.status = "arrêtée"
 
     def set_mode(self, mode: str, reason: str = "") -> None:
         if mode == "surveillance":
@@ -126,9 +146,9 @@ class StationPipeline:
 
     def snapshot(self) -> dict:
         return {
-            "id": self.id, "name": self.name, "url": self.url, "mode": self.mode,
+            "id": self.id, "name": self.name, "url": self.url, "mode": self.mode, "stopped": self.stopped,
             "participation_until": self.participation_until if self.participating else None, "status": self.status,
-            "song": label(self.tracker.current) if self.tracker.music_playing else "",
+            "song": label(self.tracker.current) if self.tracker.music_playing and not self.stopped else "",
             "lines": [{"t": t, "text": x} for t, x in list(self.lines)[-60:]],
             "game": self.last_game,
             "games": list(self.games.values()),
@@ -136,6 +156,8 @@ class StationPipeline:
 
     # --- audio -------------------------------------------------------------
     def _on_audio(self, pcm: np.ndarray) -> None:
+        if self._stop.is_set():
+            return
         if self.status != "écoute":
             self._set_status("écoute")
         self.tracker.feed(pcm)
@@ -147,6 +169,8 @@ class StationPipeline:
         self.tracker.on_icy_title(raw)
 
     def _on_song(self, song: dict | None) -> None:
+        if self._stop.is_set():
+            return
         if not song:
             self.emit({"type": "song_end", "station": self.id, "t": time.time()})
             return
@@ -232,11 +256,14 @@ class StationPipeline:
         if (self.songs_cfg.get("skip_transcription_during_music", True) and self.tracker.can_skip_speech
                 and cur and cur["t"] <= start):
             return
+        if self._stop.is_set():
+            return
         # La transcription tourne dans un pool pour ne pas bloquer la lecture du flux.
         self.stt_pool.submit(self._transcribe, audio, start)
 
     def _transcribe(self, audio: np.ndarray, start: float) -> None:
-        if np.sqrt(np.mean(audio ** 2)) < 0.003:
+        # Morceaux encore en file d'attente quand la radio a été arrêtée : ignorés.
+        if self._stop.is_set() or np.sqrt(np.mean(audio ** 2)) < 0.003:
             return
         prompt = " ".join(x for _, x in list(self.lines)[-3:])
         try:
@@ -244,7 +271,7 @@ class StationPipeline:
         except Exception as e:  # noqa: BLE001
             log.warning("transcription %s : %s", self.id, e)
             return
-        if not text:
+        if not text or self._stop.is_set():
             return
         self.lines.append((start, text))
         self.emit({"type": "transcript", "station": self.id, "t": start, "text": text, "mode": self.mode})
@@ -273,7 +300,7 @@ class StationPipeline:
                 continue
             self._analyzed_upto = newest
             res = self.analyzer.analyze(self.name, transcript, list(self.songs), list(self.games.values()))
-            if res:
+            if res and not self._stop.is_set():
                 self._handle_analysis(res)
 
     def _handle_analysis(self, res: dict) -> None:

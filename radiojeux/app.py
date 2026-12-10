@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import secrets
+import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -84,18 +85,22 @@ ctx = Ctx()
 
 
 def saved_stations() -> list[dict]:
+    """Radios à afficher au démarrage. "enabled": false = radio arrêtée (gardée dans la liste)."""
     return _load_json(STATIONS_FILE, None) or [s for s in ctx.cfg["stations"] if s.get("enabled")]
 
 
 def persist_stations() -> None:
-    _save_json(STATIONS_FILE, [{"id": p.id, "name": p.name, "url": p.url, "enabled": True}
+    _save_json(STATIONS_FILE, [{"id": p.id, "name": p.name, "url": p.url, "enabled": not p.stopped}
                                for p in pipelines.values()])
 
 
-async def start_station(st: dict) -> StationPipeline:
+async def start_station(st: dict, run: bool = True) -> StationPipeline:
     p = StationPipeline(st, ctx.cfg, ctx.transcriber, ctx.analyzer, ctx.notifier, hub.emit, hub.loop, ctx.stt_pool,
                         ctx.audd)
     pipelines[p.id] = p
+    if not run:
+        p.mark_stopped()
+        return p
     names = _load_json(NAMES_FILE, {})
     if names.get(p.id) != p.name:
         names[p.id] = p.name
@@ -127,8 +132,8 @@ async def lifespan(_app: FastAPI):
         log.info("AUDD_API_TOKEN vide : seuls les titres envoyés en clair par les radios seront affichés.")
     ctx.stt_pool = ThreadPoolExecutor(max_workers=int(os.getenv("STT_WORKERS", "1")))
     for st in saved_stations():
-        await start_station(st)
-    log.info("Radios actives : %s", ", ".join(pipelines) or "aucune")
+        await start_station(st, run=st.get("enabled", True) is not False)
+    log.info("Radios actives : %s", ", ".join(k for k, p in pipelines.items() if not p.stopped) or "aucune")
     if not os.getenv("APP_PASSWORD"):
         log.warning("APP_PASSWORD vide : l'interface est ouverte à tous !")
     if not os.getenv("ANTHROPIC_API_KEY"):
@@ -162,10 +167,49 @@ async def state():
     return {"stations": [p.snapshot() for p in pipelines.values()], "alerts": hub.alerts, "ws_token": WS_TOKEN}
 
 
+def running(sid: str) -> StationPipeline:
+    p = pipelines.get(sid)
+    if not p:
+        raise HTTPException(404)
+    if p.stopped:
+        raise HTTPException(409, "Le traitement de cette radio est arrêté : relance-le d'abord.")
+    return p
+
+
+@app.post("/api/stations/{sid}/stop", dependencies=[Depends(check_auth)])
+async def stop_station(sid: str):
+    """Arrête le traitement de la radio (flux, transcription, analyse, IA cloud) sans la retirer.
+    L'arrêt est mémorisé : la radio reste arrêtée après un redémarrage de l'appli."""
+    p = pipelines.get(sid)
+    if not p:
+        raise HTTPException(404)
+    if not p.stopped:
+        await asyncio.to_thread(p.stop, "arrêt manuel")
+        persist_stations()
+    hub.emit({"type": "stations"})
+    return p.snapshot()
+
+
+@app.post("/api/stations/{sid}/start", dependencies=[Depends(check_auth)])
+async def restart_station(sid: str):
+    """Relance une radio arrêtée (nouvelle chaîne de traitement ; jeux connus et historique conservés)."""
+    old = pipelines.get(sid)
+    if not old:
+        raise HTTPException(404)
+    if not old.stopped:
+        return old.snapshot()
+    p = await start_station({"id": old.id, "name": old.name, "url": old.url})
+    p._log("evenements", {"type": "traitement", "on": True, "reason": "relance manuelle", "t": time.time()})
+    persist_stations()
+    hub.emit({"type": "stations"})
+    return p.snapshot()
+
+
 @app.post("/api/stations/{sid}/mode/{mode}", dependencies=[Depends(check_auth)])
 async def set_mode(sid: str, mode: str):
-    if sid not in pipelines or mode not in ("direct", "surveillance"):
+    if mode not in ("direct", "surveillance"):
         raise HTTPException(404)
+    running(sid)
     pipelines[sid].set_mode(mode, "manuel")
     return {"ok": True}
 
@@ -173,8 +217,9 @@ async def set_mode(sid: str, mode: str):
 @app.post("/api/stations/{sid}/participation/{state}", dependencies=[Depends(check_auth)])
 async def set_participation(sid: str, state: str, minutes: float | None = None):
     """Seul interrupteur de l'IA cloud : on (ou prolonger) / off."""
-    if sid not in pipelines or state not in ("on", "off"):
+    if state not in ("on", "off"):
         raise HTTPException(404)
+    running(sid)
     if minutes is not None and not 1 <= minutes <= 60:
         raise HTTPException(422, "minutes : entre 1 et 60")
     pipelines[sid].set_participation(state == "on", "manuel", minutes)

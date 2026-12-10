@@ -126,6 +126,26 @@ with requests.get(B + "/api/stations/brut/listen", auth=auth, stream=True, timeo
     assert r.status_code == 200 and len(head) == 4000 and (head[:3] == b"ID3" or head[0] == 0xFF)
 time.sleep(1); assert A.listeners == 0, A.listeners
 requests.delete(B + "/api/stations/brut", auth=auth)
+# Bouton Stop : arrêt complet du traitement, mémorisé, puis relance
+P_ = A.pipelines["test"]
+r = requests.post(B + "/api/stations/test/stop", auth=auth); assert r.status_code == 200 and r.json()["stopped"], r.text
+assert P_.stopped and P_.status == "arrêtée" and not P_.participating
+time.sleep(4); n_lines = len(P_.lines); time.sleep(5)
+assert len(P_.lines) == n_lines, "transcription après l'arrêt"
+assert not P_.stream._thread.is_alive(), "flux encore lu après l'arrêt"
+assert P_.stream._proc.poll() is not None, "ffmpeg encore lancé après l'arrêt"
+assert '"enabled": false' in open("data/stations.json").read()
+assert requests.post(B + "/api/stations/test/mode/direct", auth=auth).status_code == 409
+assert requests.post(B + "/api/stations/test/participation/on", auth=auth).status_code == 409
+st2 = requests.get(B + "/api/state", auth=auth).json(); assert st2["stations"][0]["stopped"] is True
+r = requests.post(B + "/api/stations/test/start", auth=auth); assert r.status_code == 200 and not r.json()["stopped"], r.text
+assert A.pipelines["test"] is not P_ and not A.pipelines["test"].stopped
+assert '"enabled": true' in open("data/stations.json").read()
+time.sleep(6); assert A.pipelines["test"].lines, "pas de transcription après la relance"
+assert requests.post(B + "/api/stations/nope/stop", auth=auth).status_code == 404
+txt = requests.get(f"{B}/api/history/test/{d}/export", auth=auth).text
+assert "[TRAITEMENT] arrêté" in txt and "[TRAITEMENT] relancé" in txt
+print("stop / relance : OK")
 srv.should_exit = True
 ok = not (need - set(seen)) and st["alerts"] and st["stations"][0]["mode"] == "surveillance"
 print("RÉSULTAT :", "OK" if ok else "ÉCHEC")

@@ -79,6 +79,9 @@ def as_text(sid: str, date: str) -> str:
         elif k == "participation":
             etat = "activé" if r.get("on") else "coupé"
             lines.append(f"{ts}  [PARTICIPATION] IA cloud {etat} ({r.get('reason', '')})")
+        elif k == "traitement":
+            etat = "relancé" if r.get("on") else "arrêté"
+            lines.append(f"{ts}  [TRAITEMENT] {etat} ({r.get('reason', '')})")
         elif k == "answer_end":
             lines.append(f"{ts}  [RÉPONSE IA] {r.get('text', '')}".replace("\n", " · "))
         elif k == "answer_error":
